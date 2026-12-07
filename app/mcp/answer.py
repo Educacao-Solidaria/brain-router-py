@@ -7,6 +7,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from app.errors.exceptions import BrainRouterError
 from app.log import get_logger
+from app.mcp.citations import CitationAnnotator, format_source_label
 from app.mcp.server import FastMCPServer
 from app.mcp.synthesizer import PromptSynthesizer, SynthesizerConfig
 from app.perf import timed
@@ -59,11 +60,13 @@ def rag_answer_handler(
     llm: AnswerGenerator,
     router: SemanticRouter | None = None,
     compressor: ContextCompressor | None = None,
+    annotator: CitationAnnotator | None = None,
     on_token: TokenCallback | None = None,
 ) -> GenerateAnswerHandler:
     """Orquestra roteamento, busca híbrida, compressão, síntese e geração SSE direta."""
     active_router = router if router is not None else SemanticRouter()
     active_compressor = compressor if compressor is not None else ContextCompressor()
+    active_annotator = annotator if annotator is not None else CitationAnnotator()
 
     async def generate(params: GenerateRagAnswerInput) -> GenerateRagAnswerOutput:
         started = time.perf_counter()
@@ -107,6 +110,12 @@ def rag_answer_handler(
                     source_uri=c.source_uri,
                     title=c.title,
                     score=c.score,
+                    reference=format_source_label(
+                        chunk_id=c.chunk_id,
+                        source_uri=c.source_uri,
+                        title=c.title,
+                        document_id=c.document_id,
+                    ),
                 )
                 for c in prompt.citations
             ]
@@ -136,14 +145,23 @@ def rag_answer_handler(
                 "geração SSE retornou resposta vazia", code="gateway_error", http_status=502
             )
 
+        annotated_out = active_annotator.annotate(answer_text, citations) if citations else None
+        final_answer = (
+            annotated_out.text
+            if (params.annotate_citations and annotated_out is not None)
+            else answer_text
+        )
+        cited_indices = [c.index for c in annotated_out.cited] if annotated_out is not None else []
         elapsed = round((time.perf_counter() - started) * 1000, 3)
         return GenerateRagAnswerOutput(
             query=clean_q,
-            answer=answer_text,
+            answer=final_answer,
+            annotated_answer=annotated_out.text if annotated_out is not None else None,
             route=route_label,
             used_rag=used_rag,
             model=params.model,
             citations=citations,
+            cited_indices=cited_indices,
             tokens_streamed=streamed,
             context_tokens=context_tokens,
             total_found=total_found,
@@ -180,6 +198,7 @@ def register_generate_rag_answer(
     llm: AnswerGenerator,
     router: SemanticRouter | None = None,
     compressor: ContextCompressor | None = None,
+    annotator: CitationAnnotator | None = None,
     on_token: TokenCallback | None = None,
     name: str = GENERATE_RAG_ANSWER_TOOL,
     description: str = GENERATE_RAG_ANSWER_DESCRIPTION,
@@ -188,7 +207,12 @@ def register_generate_rag_answer(
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name da tool MCP não pode ser vazio")
     handler = rag_answer_handler(
-        search=search, llm=llm, router=router, compressor=compressor, on_token=on_token
+        search=search,
+        llm=llm,
+        router=router,
+        compressor=compressor,
+        annotator=annotator,
+        on_token=on_token,
     )
     server.register_tool(
         name=name,

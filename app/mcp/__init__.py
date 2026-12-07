@@ -9,6 +9,15 @@ from app.mcp.answer import (
     rag_answer_handler,
     register_generate_rag_answer,
 )
+from app.mcp.citations import (
+    AnnotatedAnswer,
+    AnnotatedCitation,
+    CitationAnnotator,
+    CitationConfig,
+    InlineStyle,
+    annotate_citations,
+    format_source_label,
+)
 from app.mcp.prompts import (
     PROMPT_COMPARE_EVIDENCES,
     PROMPT_EXTRACT_FACTS,
@@ -55,7 +64,11 @@ from app.mcp.transport import (
 )
 
 __all__ = [
+    "AnnotatedAnswer",
+    "AnnotatedCitation",
     "AnswerGenerator",
+    "CitationAnnotator",
+    "CitationConfig",
     "CitationRef",
     "DELETE_DOCUMENT_DESCRIPTION",
     "DELETE_DOCUMENT_TOOL",
@@ -67,6 +80,7 @@ __all__ = [
     "HYBRID_SEARCH_TOOL",
     "INDEX_DOCUMENT_DESCRIPTION",
     "INDEX_DOCUMENT_TOOL",
+    "InlineStyle",
     "PROMPT_COMPARE_EVIDENCES",
     "PROMPT_EXTRACT_FACTS",
     "PROMPT_RAG_SYNTHESIS",
@@ -80,10 +94,12 @@ __all__ = [
     "SynthesizedPrompt",
     "SynthesizerConfig",
     "ToolRegistration",
+    "annotate_citations",
     "create_mcp_sse_app",
     "delete_document_handler",
     "dispatch_jsonrpc_message",
     "format_evidence_blocks",
+    "format_source_label",
     "generate_rag_answer_handler",
     "hybrid_search_handler",
     "index_document_handler",
