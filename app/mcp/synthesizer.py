@@ -10,6 +10,7 @@ from app.mcp.prompts import _GROUNDING_RULES
 from app.sanitize import sanitize_text
 from app.schemas.domain import Chunk, SearchResult
 from app.schemas.mcp import HybridSearchOutput
+from app.search.compressor import ContextCompressor
 from app.search.dedup import deduplicate
 
 PromptMode = Literal["qa", "compare", "extract_facts"]
@@ -127,12 +128,14 @@ class PromptSynthesizer:
         config: SynthesizerConfig | None = None,
         *,
         count_tokens: TokenCounter = count_words,
+        compressor: ContextCompressor | None = None,
     ) -> None:
         self.config = config if config is not None else SynthesizerConfig()
         self._count = count_tokens
+        self._compressor = compressor
 
     def _normalize_candidates(
-        self, contexts: HybridSearchOutput | Sequence[SearchResult | str]
+        self, contexts: HybridSearchOutput | Sequence[SearchResult | str], *, query: str = ""
     ) -> tuple[list[tuple[SearchResult | None, str]], int]:
         raw_items: Sequence[SearchResult | str] = (
             contexts.results if isinstance(contexts, HybridSearchOutput) else contexts
@@ -164,6 +167,10 @@ class PromptSynthesizer:
             deduped = deduplicate(results, min_overlap=0.5)
             filtered_out += len(results) - len(deduped)
             results = deduped
+        if self._compressor is not None:
+            if results:
+                results, _ = self._compressor.compress_results(results, query=query)
+            raw_texts = [self._compressor.compress_text(t, query=query).text for t in raw_texts]
 
         out: list[tuple[SearchResult | None, str]] = [
             (r, _escape_delimiters(sanitize_text(r.chunk.content).strip())) for r in results
@@ -218,7 +225,7 @@ class PromptSynthesizer:
         if cfg.max_total_tokens is not None:
             ctx_budget = min(ctx_budget, max(0, cfg.max_total_tokens - overhead))
 
-        candidates, dropped = self._normalize_candidates(contexts)
+        candidates, dropped = self._normalize_candidates(contexts, query=clean_q)
         if cfg.max_chunks is not None and len(candidates) > cfg.max_chunks:
             dropped += len(candidates) - cfg.max_chunks
             candidates = candidates[: cfg.max_chunks]
