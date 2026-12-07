@@ -175,6 +175,7 @@ def _mcp(args: argparse.Namespace) -> int:
         register_generate_rag_answer,
         register_hybrid_search,
         register_index_document,
+        register_rag_resources,
         register_route_query,
         vector_delete_handler,
     )
@@ -212,6 +213,7 @@ def _mcp(args: argparse.Namespace) -> int:
             server, search=pipeline, llm=gateway, router=router, compressor=ContextCompressor()
         )
     register_default_prompts(server)
+    register_rag_resources(server, vector_store)
 
     async def _close() -> None:
         if gateway is not None:

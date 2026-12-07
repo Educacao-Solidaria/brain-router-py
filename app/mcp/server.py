@@ -6,8 +6,13 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app.errors.exceptions import BrainRouterError
+from app.log import get_logger
+
 ToolHandler = Callable[..., Awaitable[Any] | Any]
 PromptRenderer = Callable[[dict[str, Any]], Awaitable[list[dict[str, Any]]] | list[dict[str, Any]]]
+ResourceReader = Callable[[str], Awaitable[str] | str]
+log = get_logger(__name__)
 
 
 class ToolRegistration(BaseModel):
@@ -36,6 +41,15 @@ class PromptRegistration(BaseModel):
     arguments: list[PromptArgument] = Field(default_factory=list)
 
 
+class ResourceRegistration(BaseModel):
+    """Metadados de um recurso exposto pelo servidor MCP."""
+
+    uri: str
+    name: str
+    description: str = ""
+    mime_type: str = "application/json"
+
+
 class FastMCPServer:
     """Implementação leve de servidor MCP em Python para exposição de ferramentas e prompts RAG.
 
@@ -55,6 +69,7 @@ class FastMCPServer:
         self.protocol_version = "2024-11-05"
         self._tools: dict[str, tuple[ToolRegistration, ToolHandler]] = {}
         self._prompts: dict[str, tuple[PromptRegistration, PromptRenderer]] = {}
+        self._resources: dict[str, tuple[ResourceRegistration, ResourceReader]] = {}
 
     def register_tool(
         self,
@@ -85,6 +100,25 @@ class FastMCPServer:
         reg = PromptRegistration(name=name, description=description, arguments=list(arguments))
         self._prompts[name] = (reg, renderer)
 
+    def register_resource(
+        self,
+        uri: str,
+        name: str,
+        description: str,
+        reader: ResourceReader,
+        *,
+        mime_type: str = "application/json",
+    ) -> None:
+        """Registra um recurso no catálogo MCP (`resources/list`, `resources/read`)."""
+        if not uri.strip() or any(ch.isspace() for ch in uri):
+            raise ValueError(f"URI do recurso inválida: {uri!r}")
+        if not name.strip() or not mime_type.strip():
+            raise ValueError("Nome e mime_type do recurso não podem ser vazios.")
+        if uri in self._resources:
+            raise ValueError(f"Recurso '{uri}' já foi registrado anteriormente.")
+        reg = ResourceRegistration(uri=uri, name=name, description=description, mime_type=mime_type)
+        self._resources[uri] = (reg, reader)
+
     def list_tools(self) -> list[dict[str, Any]]:
         """Retorna a lista de ferramentas disponíveis e seus esquemas JSON Schema."""
         return [
@@ -107,11 +141,19 @@ class FastMCPServer:
             for reg, _ in self._prompts.values()
         ]
 
+    def list_resources(self) -> list[dict[str, Any]]:
+        """Retorna a lista de recursos MCP disponíveis."""
+        return [
+            {"uri": r.uri, "name": r.name, "description": r.description, "mimeType": r.mime_type}
+            for r, _ in self._resources.values()
+        ]
+
     def get_capabilities(self) -> dict[str, Any]:
         """Retorna as capacidades suportadas pelo servidor."""
         return {
             "tools": {"listChanged": False},
             "prompts": {"listChanged": False},
+            "resources": {"subscribe": False, "listChanged": False},
             "serverInfo": {
                 "name": self.name,
                 "version": self.version,
@@ -179,6 +221,17 @@ class FastMCPServer:
         msgs = await renderer(args) if inspect.iscoroutinefunction(renderer) else renderer(args)
         return {"description": reg.description, "messages": msgs}
 
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        """Lê o conteúdo de um recurso registrado no catálogo MCP."""
+        if not isinstance(uri, str) or not uri.strip() or any(ch.isspace() for ch in uri):
+            raise ValueError("URI do recurso inválida ou vazia")
+        if uri not in self._resources:
+            raise KeyError(f"Recurso desconhecido: '{uri}'")
+        reg, reader = self._resources[uri]
+        raw = reader(uri)
+        txt = await raw if inspect.isawaitable(raw) else raw
+        return {"contents": [{"uri": uri, "mimeType": reg.mime_type, "text": txt}]}
+
     async def handle_jsonrpc(self, request: dict[str, Any]) -> dict[str, Any]:
         """Despacha requisição no padrão JSON-RPC 2.0."""
         req_id = request.get("id")
@@ -192,7 +245,7 @@ class FastMCPServer:
                 "id": req_id,
                 "result": {
                     "protocolVersion": self.protocol_version,
-                    "capabilities": {"tools": caps["tools"], "prompts": caps["prompts"]},
+                    "capabilities": {k: caps[k] for k in ("tools", "prompts", "resources")},
                     "serverInfo": caps["serverInfo"],
                 },
             }
@@ -221,6 +274,23 @@ class FastMCPServer:
                     "id": req_id,
                     "error": {"code": -32602, "message": str(exc)},
                 }
+
+        if method == "resources/list":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": self.list_resources()}}
+
+        if method == "resources/read":
+            uri = params.get("uri") if isinstance(params, dict) else ""
+            try:
+                res = await self.read_resource(uri if isinstance(uri, str) else "")
+                return {"jsonrpc": "2.0", "id": req_id, "result": res}
+            except KeyError as exc:
+                code, msg = -32002, (str(exc.args[0]) if exc.args else str(exc))
+            except (ValueError, BrainRouterError) as exc:
+                code, msg = -32602, (exc.message if isinstance(exc, BrainRouterError) else str(exc))
+            except Exception as exc:
+                log.exception("mcp.resource_read_error", error=type(exc).__name__)
+                code, msg = -32603, "Erro interno ao ler recurso"
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": msg}}
 
         if method == "ping":
             return {"jsonrpc": "2.0", "id": req_id, "result": {}}
