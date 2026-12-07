@@ -6,13 +6,35 @@ from app.storage.interfaces import (
     InMemoryVectorStore,
 )
 from app.storage.pgvector import PgVectorStore
+from app.storage.tenancy import (
+    TENANT_CONTEXT,
+    TenantScopedTextSearch,
+    TenantScopedVectorStore,
+    chunk_belongs_to_tenant,
+    current_tenant,
+    enforce_filters,
+    filter_results_by_tenant,
+    resolve_tenant,
+    tenant_scope,
+    validate_tenant_id,
+)
 
 __all__ = [
-    "BaseVectorStore",
     "BaseTextSearch",
+    "BaseVectorStore",
     "InMemoryVectorStore",
     "PgFullTextSearch",
     "PgVectorStore",
     "SearchFilters",
+    "TENANT_CONTEXT",
+    "TenantScopedTextSearch",
+    "TenantScopedVectorStore",
     "build_where",
+    "chunk_belongs_to_tenant",
+    "current_tenant",
+    "enforce_filters",
+    "filter_results_by_tenant",
+    "resolve_tenant",
+    "tenant_scope",
+    "validate_tenant_id",
 ]
