@@ -1,6 +1,6 @@
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.domain import SearchResult
 
@@ -44,6 +44,34 @@ class IndexDocumentOutput(BaseModel):
 
     document_id: str
     chunks_created: int
+    success: bool
+    message: str
+
+
+class DeleteDocumentInput(BaseModel):
+    """Parâmetros de entrada da MCP Tool `delete_document`."""
+
+    document_id: str | None = Field(None, description="ID do documento a remover")
+    source_uri: str | None = Field(None, description="URI de origem do documento a remover")
+    tenant_id: str = Field(default="default", description="Identificador do tenant")
+    collection_id: str = Field(default="default", description="Coleção alvo")
+
+    @model_validator(mode="after")
+    def _require_identifier(self) -> Self:
+        if not (self.document_id and self.document_id.strip()) and not (
+            self.source_uri and self.source_uri.strip()
+        ):
+            raise ValueError("informe document_id ou source_uri não vazios")
+        return self
+
+
+class DeleteDocumentOutput(BaseModel):
+    """Retorno estruturado da MCP Tool `delete_document`."""
+
+    document_id: str | None = None
+    source_uri: str | None = None
+    documents_deleted: int = Field(0, ge=0)
+    chunks_deleted: int = Field(0, ge=0)
     success: bool
     message: str
 
