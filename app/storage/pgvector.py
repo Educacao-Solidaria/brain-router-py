@@ -48,6 +48,37 @@ _COUNT_CHUNKS = text(
     "WHERE d.collection_id = :collection"
 )
 _DELETE_COLLECTION = text("DELETE FROM documents WHERE collection_id = :collection")
+_DELETE_DOC_BY_ID = text(
+    "WITH victim_docs AS ("
+    "  SELECT id FROM documents WHERE collection_id = :collection AND tenant_id = :tenant "
+    "  AND id = :document_id FOR UPDATE"
+    "), del_chunks AS ("
+    "  DELETE FROM chunks WHERE document_id IN (SELECT id FROM victim_docs) RETURNING id"
+    "), del_docs AS ("
+    "  DELETE FROM documents WHERE id IN (SELECT id FROM victim_docs) RETURNING id"
+    ") SELECT (SELECT count(*) FROM del_docs) AS docs, (SELECT count(*) FROM del_chunks) AS chunks"
+)
+_DELETE_DOC_BY_URI = text(
+    "WITH victim_docs AS ("
+    "  SELECT id FROM documents WHERE collection_id = :collection AND tenant_id = :tenant "
+    "  AND source_uri = :source_uri FOR UPDATE"
+    "), del_chunks AS ("
+    "  DELETE FROM chunks WHERE document_id IN (SELECT id FROM victim_docs) RETURNING id"
+    "), del_docs AS ("
+    "  DELETE FROM documents WHERE id IN (SELECT id FROM victim_docs) RETURNING id"
+    ") SELECT (SELECT count(*) FROM del_docs) AS docs, (SELECT count(*) FROM del_chunks) AS chunks"
+)
+_DELETE_DOC_BY_BOTH = text(
+    "WITH victim_docs AS ("
+    "  SELECT id FROM documents WHERE collection_id = :collection AND tenant_id = :tenant "
+    "  AND id = :document_id AND source_uri = :source_uri FOR UPDATE"
+    "), del_chunks AS ("
+    "  DELETE FROM chunks WHERE document_id IN (SELECT id FROM victim_docs) RETURNING id"
+    "), del_docs AS ("
+    "  DELETE FROM documents WHERE id IN (SELECT id FROM victim_docs) RETURNING id"
+    ") SELECT (SELECT count(*) FROM del_docs) AS docs, (SELECT count(*) FROM del_chunks) AS chunks"
+)
+_ADVISORY_LOCK = text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
 _INDEX_STATUS = text(
     "SELECT i.indisvalid FROM pg_index AS i JOIN pg_class AS c ON c.oid = i.indexrelid "
     "JOIN pg_namespace AS n ON n.oid = c.relnamespace "
@@ -177,6 +208,40 @@ class PgVectorStore(BaseVectorStore):
             return await self._db.read(run)
         except _DB_ERRORS as exc:
             raise DatabaseQueryError(f"search_vector: {_describe(exc)}") from exc
+
+    async def delete_document(
+        self,
+        collection_name: str,
+        *,
+        document_id: str | None = None,
+        source_uri: str | None = None,
+        tenant_id: str = "default",
+    ) -> tuple[int, int]:
+        """Remove atomicamante documento(s) e chunks associados em `collection_name`."""
+        _check_collection(collection_name)
+        _check_collection(tenant_id)
+        if document_id is None and source_uri is None:
+            raise ValueError("informe document_id ou source_uri")
+        params: dict[str, str] = {"collection": collection_name, "tenant": tenant_id}
+        if document_id is not None and source_uri is not None:
+            stmt = _DELETE_DOC_BY_BOTH
+            params |= {"document_id": document_id, "source_uri": source_uri}
+        elif document_id is not None:
+            stmt = _DELETE_DOC_BY_ID
+            params["document_id"] = document_id
+        else:
+            stmt = _DELETE_DOC_BY_URI
+            params["source_uri"] = source_uri or ""
+        try:
+            async with self._db.session() as session:
+                conn = await session.connection()
+                if source_uri is not None:
+                    lock_key = json.dumps([tenant_id, collection_name, source_uri])
+                    await conn.execute(_ADVISORY_LOCK, {"key": lock_key})
+                row = (await conn.execute(stmt, params)).one()
+                return int(row.docs), int(row.chunks)
+        except _DB_ERRORS as exc:
+            raise DatabaseQueryError(f"delete_document: {_describe(exc)}") from exc
 
     async def delete_collection(self, collection_name: str) -> bool:
         _check_collection(collection_name)

@@ -1,6 +1,8 @@
 from app.schemas.collection import ChunkFilter, ChunkPosition, Collection, EmbeddingVector
 from app.schemas.domain import Chunk, Document, SearchResult
 from app.schemas.mcp import (
+    DeleteDocumentInput,
+    DeleteDocumentOutput,
     EvalMetric,
     EvalRunInput,
     EvalRunOutput,
@@ -12,6 +14,8 @@ from app.schemas.mcp import (
 
 __all__ = [
     "Chunk",
+    "DeleteDocumentInput",
+    "DeleteDocumentOutput",
     "Document",
     "SearchResult",
     "HybridSearchInput",

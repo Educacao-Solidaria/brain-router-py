@@ -14,13 +14,16 @@ from app.metrics import measured_search
 from app.perf import timed
 from app.sanitize import sanitize_text
 from app.schemas.mcp import (
+    DeleteDocumentInput,
+    DeleteDocumentOutput,
     HybridSearchInput,
     HybridSearchOutput,
     IndexDocumentInput,
     IndexDocumentOutput,
 )
 from app.search.fallback import DEGRADED
-from app.storage.interfaces import BaseVectorStore
+from app.storage.interfaces import BaseVectorStore, InMemoryVectorStore
+from app.storage.pgvector import PgVectorStore
 
 HYBRID_SEARCH_TOOL = "hybrid_search"
 HYBRID_SEARCH_DESCRIPTION = (
@@ -33,8 +36,14 @@ INDEX_DOCUMENT_DESCRIPTION = (
     "Ingere e indexa continuamente um documento na base RAG, gerando chunks e vetores."
 )
 
+DELETE_DOCUMENT_TOOL = "delete_document"
+DELETE_DOCUMENT_DESCRIPTION = (
+    "Exclui atomicamente um documento e todos os seus chunks e vetores associados."
+)
+
 SearchHandler = Callable[[HybridSearchInput], Awaitable[HybridSearchOutput]]
 IndexHandler = Callable[[IndexDocumentInput], Awaitable[IndexDocumentOutput]]
+DeleteHandler = Callable[[DeleteDocumentInput], Awaitable[DeleteDocumentOutput]]
 
 log = get_logger(__name__)
 
@@ -203,4 +212,95 @@ def register_index_document(
         description=description,
         input_model=IndexDocumentInput,
         handler=index_document_handler(index),
+    )
+
+
+def vector_delete_handler(vector_store: PgVectorStore | InMemoryVectorStore) -> DeleteHandler:
+    """Handler atômico de remoção de documento e seus chunks em `PgVectorStore` ou memória."""
+
+    async def delete(body: DeleteDocumentInput) -> DeleteDocumentOutput:
+        col = _check_identifier("collection_id", body.collection_id)
+        tenant = _check_identifier("tenant_id", body.tenant_id)
+        doc_id = (
+            _check_identifier("document_id", body.document_id)
+            if body.document_id is not None
+            else None
+        )
+        uri = (
+            _check_identifier("source_uri", body.source_uri)
+            if body.source_uri is not None
+            else None
+        )
+        if isinstance(vector_store, PgVectorStore):
+            docs_del, chunks_del = await vector_store.delete_document(
+                col, document_id=doc_id, source_uri=uri, tenant_id=tenant
+            )
+        else:
+            existing = vector_store._collections.get(col, [])
+            kept, removed_docs, chunks_del = [], set[str](), 0
+            for chunk in existing:
+                c_tenant = str(chunk.metadata.get("tenant_id") or "default")
+                c_uri = chunk.metadata.get("source_uri")
+                match = (
+                    c_tenant == tenant
+                    and (doc_id is None or chunk.document_id == doc_id)
+                    and (uri is None or c_uri == uri)
+                )
+                if match:
+                    removed_docs.add(chunk.document_id)
+                    chunks_del += 1
+                else:
+                    kept.append(chunk)
+            if col in vector_store._collections:
+                vector_store._collections[col] = kept
+            docs_del = len(removed_docs)
+
+        msg = "documento removido" if docs_del else "documento não encontrado"
+        return DeleteDocumentOutput(
+            document_id=doc_id,
+            source_uri=uri,
+            documents_deleted=docs_del,
+            chunks_deleted=chunks_del,
+            success=docs_del > 0,
+            message=msg,
+        )
+
+    return delete
+
+
+def delete_document_handler(delete: DeleteHandler) -> DeleteHandler:
+    """Adapta `DeleteHandler` ao `FastMCPServer` com `@timed` e mascaramento seguro."""
+
+    @timed("mcp.delete_document")
+    async def handle(params: DeleteDocumentInput) -> DeleteDocumentOutput:
+        try:
+            return await delete(params)
+        except BrainRouterError:
+            raise
+        except Exception as exc:
+            log.exception("mcp.delete_document_error", error=type(exc).__name__)
+            raise BrainRouterError(
+                "erro interno ao remover documento",
+                code="internal_error",
+                http_status=500,
+            ) from None
+
+    return handle
+
+
+def register_delete_document(
+    server: FastMCPServer,
+    delete: DeleteHandler,
+    *,
+    name: str = DELETE_DOCUMENT_TOOL,
+    description: str = DELETE_DOCUMENT_DESCRIPTION,
+) -> None:
+    """Registra a tool `delete_document` no servidor `FastMCPServer`."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name da tool MCP não pode ser vazio")
+    server.register_tool(
+        name=name,
+        description=description,
+        input_model=DeleteDocumentInput,
+        handler=delete_document_handler(delete),
     )

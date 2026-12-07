@@ -2,14 +2,19 @@
 
 from app.mcp.server import FastMCPServer, ToolRegistration
 from app.mcp.tools import (
+    DELETE_DOCUMENT_DESCRIPTION,
+    DELETE_DOCUMENT_TOOL,
     HYBRID_SEARCH_DESCRIPTION,
     HYBRID_SEARCH_TOOL,
     INDEX_DOCUMENT_DESCRIPTION,
     INDEX_DOCUMENT_TOOL,
+    delete_document_handler,
     hybrid_search_handler,
     index_document_handler,
+    register_delete_document,
     register_hybrid_search,
     register_index_document,
+    vector_delete_handler,
     vector_index_handler,
 )
 from app.mcp.transport import (
@@ -20,6 +25,8 @@ from app.mcp.transport import (
 )
 
 __all__ = [
+    "DELETE_DOCUMENT_DESCRIPTION",
+    "DELETE_DOCUMENT_TOOL",
     "FastMCPServer",
     "HYBRID_SEARCH_DESCRIPTION",
     "HYBRID_SEARCH_TOOL",
@@ -27,12 +34,15 @@ __all__ = [
     "INDEX_DOCUMENT_TOOL",
     "ToolRegistration",
     "create_mcp_sse_app",
+    "delete_document_handler",
     "dispatch_jsonrpc_message",
     "hybrid_search_handler",
     "index_document_handler",
+    "register_delete_document",
     "register_hybrid_search",
     "register_index_document",
     "serve_sse",
     "serve_stdio",
+    "vector_delete_handler",
     "vector_index_handler",
 ]

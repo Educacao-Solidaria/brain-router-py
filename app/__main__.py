@@ -167,7 +167,13 @@ def _mcp(args: argparse.Namespace) -> int:
     from app.db import Database
     from app.ingest import index_handler
     from app.log import configure_logging, shutdown_logging
-    from app.mcp import FastMCPServer, register_hybrid_search, register_index_document
+    from app.mcp import (
+        FastMCPServer,
+        register_delete_document,
+        register_hybrid_search,
+        register_index_document,
+        vector_delete_handler,
+    )
     from app.mcp.transport import serve_sse, serve_stdio
     from app.search import HybridSearchPipeline
     from app.settings import get_settings
@@ -179,11 +185,13 @@ def _mcp(args: argparse.Namespace) -> int:
     db = Database.from_settings(settings)
     embedder = OpenRouterEmbeddingClient.from_settings(settings)
     server = FastMCPServer(name="brain-router", version=__version__)
+    vector_store = PgVectorStore(db)
     pipeline = HybridSearchPipeline(
-        vector_store=PgVectorStore(db), text_search=PgFullTextSearch(db), embedder=embedder
+        vector_store=vector_store, text_search=PgFullTextSearch(db), embedder=embedder
     )
     register_hybrid_search(server, pipeline)
     register_index_document(server, index_handler(db, embedder, model=embedder.model))
+    register_delete_document(server, vector_delete_handler(vector_store))
 
     async def _close() -> None:
         await embedder.aclose()
