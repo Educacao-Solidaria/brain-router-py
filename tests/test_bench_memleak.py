@@ -5,7 +5,7 @@ import linecache
 import math
 import tracemalloc
 from contextvars import ContextVar
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,10 +26,14 @@ LIMIT = memleak.MAX_BYTES_PER_CALL
 STATE = ContextVar[bytes]("state")  # cada tarefa de cliente tem o seu contexto
 
 
-def keeping(kept: list[bytes], until: float = math.inf) -> memleak.Call:
-    """Cada chamada aloca 1000 B e os guarda em `kept` até o instante `until` do loop."""
+def keeping(kept: list[bytes], keep_for: float = math.inf) -> memleak.Call:
+    """Cada chamada aloca 1000 B e os guarda em `kept` por `keep_for` s a partir da 1ª."""
+    until: float | None = None
 
     async def call(client: int, n: int) -> None:
+        nonlocal until
+        if until is None:
+            until = asyncio.get_running_loop().time() + keep_for
         if n == 0:  # 50 kB que vivem com a tarefa do cliente: somem quando ela acaba
             STATE.set(bytes(50_000))
         payload = bytes(1000)
@@ -54,15 +58,23 @@ async def test_a_leak_fails_and_the_diff_points_at_the_line() -> None:
 @pytest.mark.parametrize("keep_for", [-math.inf, 0.1])  # nunca; só na 1ª metade do aquecimento
 async def test_released_memory_and_growth_in_the_warmup_pass(keep_for: float) -> None:
     kept: list[bytes] = []
-    until = asyncio.get_running_loop().time() + keep_for
 
-    result = await memleak.profile(keeping(kept, until), **FAST)
+    result = await memleak.profile(keeping(kept, keep_for), **FAST)
 
     assert bool(kept) is (keep_for > 0)
     # B/chamada, com ~120 chamadas por amostra: limpo ~0,5; objeto por amostra ~3; sem clientes ~−40
     assert abs(result.bytes_per_call()) < LIMIT / 8 and memleak.render(result, **SHOWN)[0]
     files = {diff.traceback[0].filename for diff in result.growth()}  # o profiler fica fora do diff
     assert files.isdisjoint({__file__, memleak.__file__, tracemalloc.__file__})
+
+
+async def test_ephemeral_pure_posix_path_does_not_trigger_intern_false_positive() -> None:
+    async def call(client: int, n: int) -> None:
+        _ = PurePosixPath(f"/tmp/memleak-{client}/{n % 4}/doc.md").suffix
+        await asyncio.sleep(0.001)
+
+    result = await memleak.profile(call, **FAST)
+    assert result.bytes_per_call() <= LIMIT and memleak.render(result, **SHOWN)[0]
 
 
 async def test_samples_are_taken_with_no_call_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
