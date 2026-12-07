@@ -8,6 +8,14 @@ from app.mcp.prompts import (
     register_default_prompts,
 )
 from app.mcp.server import FastMCPServer, PromptArgument, PromptRegistration, ToolRegistration
+from app.mcp.synthesizer import (
+    CitationRef,
+    PromptMode,
+    PromptSynthesizer,
+    SynthesizedPrompt,
+    SynthesizerConfig,
+    synthesize_prompt,
+)
 from app.mcp.tools import (
     DELETE_DOCUMENT_DESCRIPTION,
     DELETE_DOCUMENT_TOOL,
@@ -32,6 +40,7 @@ from app.mcp.transport import (
 )
 
 __all__ = [
+    "CitationRef",
     "DELETE_DOCUMENT_DESCRIPTION",
     "DELETE_DOCUMENT_TOOL",
     "FastMCPServer",
@@ -43,7 +52,11 @@ __all__ = [
     "PROMPT_EXTRACT_FACTS",
     "PROMPT_RAG_SYNTHESIS",
     "PromptArgument",
+    "PromptMode",
     "PromptRegistration",
+    "PromptSynthesizer",
+    "SynthesizedPrompt",
+    "SynthesizerConfig",
     "ToolRegistration",
     "create_mcp_sse_app",
     "delete_document_handler",
@@ -57,6 +70,7 @@ __all__ = [
     "register_index_document",
     "serve_sse",
     "serve_stdio",
+    "synthesize_prompt",
     "vector_delete_handler",
     "vector_index_handler",
 ]
