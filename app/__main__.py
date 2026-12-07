@@ -169,6 +169,7 @@ def _mcp(args: argparse.Namespace) -> int:
     from app.log import configure_logging, shutdown_logging
     from app.mcp import (
         FastMCPServer,
+        register_default_prompts,
         register_delete_document,
         register_hybrid_search,
         register_index_document,
@@ -192,6 +193,7 @@ def _mcp(args: argparse.Namespace) -> int:
     register_hybrid_search(server, pipeline)
     register_index_document(server, index_handler(db, embedder, model=embedder.model))
     register_delete_document(server, vector_delete_handler(vector_store))
+    register_default_prompts(server)
 
     async def _close() -> None:
         await embedder.aclose()
