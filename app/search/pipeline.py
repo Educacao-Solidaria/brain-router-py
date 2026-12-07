@@ -20,6 +20,7 @@ from app.sanitize import sanitize_text
 from app.schemas.domain import SearchResult
 from app.schemas.mcp import HybridSearchInput, HybridSearchOutput
 from app.search.engine import RRFEngine
+from app.search.expansion import QueryExpander
 from app.search.fallback import DEGRADED
 from app.storage.filters import SearchFilters
 from app.storage.interfaces import BaseTextSearch, BaseVectorStore
@@ -54,6 +55,8 @@ class HybridSearchPipeline:
         embedder: BaseEmbeddingClient,
         rrf: RRFEngine | None = None,
         reranker: BaseRerankerClient | None = None,
+        expander: QueryExpander | None = None,
+        expansion_weight: float = 0.5,
         collection: str = "default",
         candidate_multiplier: int = DEFAULT_CANDIDATE_MULTIPLIER,
         min_vector_score: float = 0.0,
@@ -70,6 +73,13 @@ class HybridSearchPipeline:
             or not math.isfinite(min_vector_score)
         ):
             raise ValueError(f"min_vector_score deve ser finito, veio {min_vector_score!r}")
+        if (
+            not isinstance(expansion_weight, int | float)
+            or type(expansion_weight) is bool
+            or not math.isfinite(expansion_weight)
+            or not 0.0 <= float(expansion_weight) <= 1.0
+        ):
+            raise ValueError(f"expansion_weight deve estar em [0, 1], veio {expansion_weight!r}")
         if type(rerank_candidates) is not int or rerank_candidates < 1:
             raise ValueError(f"rerank_candidates deve ser >= 1, veio {rerank_candidates!r}")
 
@@ -78,6 +88,8 @@ class HybridSearchPipeline:
         self._embedder = embedder
         self._rrf = rrf if rrf is not None else RRFEngine()
         self._reranker = reranker
+        self._expander = expander
+        self._expansion_weight = float(expansion_weight)
         self._collection = collection
         self._candidate_multiplier = candidate_multiplier
         self._min_vector_score = float(min_vector_score)
@@ -114,6 +126,10 @@ class HybridSearchPipeline:
         dense_k = MAX_CANDIDATES if use_mem_v else fetch_k
         sparse_k = MAX_CANDIDATES if use_mem_t else fetch_k
 
+        sparse_queries = [clean_query]
+        if self._expander is not None and self._expansion_weight > 0.0 and body.alpha < 1.0:
+            sparse_queries = list(self._expander.expand(clean_query).variants)
+
         dense_degraded = False
 
         async def run_dense() -> list[SearchResult]:
@@ -134,14 +150,24 @@ class HybridSearchPipeline:
                 res = _filter_results(res, filters)
             return res
 
-        async def run_sparse() -> list[SearchResult]:
+        async def run_one_sparse(q_text: str) -> list[SearchResult]:
             kw: dict[str, Any] = {"limit": sparse_k}
             if filters is not None and self._text_accepts_filters:
                 kw["filters"] = filters
-            res = await self._text_search.search_text(target, clean_query, **kw)
+            res = await self._text_search.search_text(target, q_text, **kw)
             if filters is not None and not self._text_accepts_filters:
                 res = _filter_results(res, filters)
             return res
+
+        async def run_sparse() -> list[SearchResult]:
+            if len(sparse_queries) == 1:
+                return await run_one_sparse(sparse_queries[0])
+            lists = await asyncio.gather(*(run_one_sparse(q) for q in sparse_queries))
+            runs = {f"q{i}": lst for i, lst in enumerate(lists) if lst}
+            if not runs:
+                return []
+            weights = {name: 1.0 if name == "q0" else self._expansion_weight for name in runs}
+            return self._rrf.fuse_many(runs, weights=weights, top_k=sparse_k)
 
         if body.alpha == 1.0:
             dense_results, sparse_results = await run_dense(), []
