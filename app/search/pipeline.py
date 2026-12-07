@@ -10,6 +10,7 @@ import inspect
 import math
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from app.clients.interfaces import BaseEmbeddingClient, BaseRerankerClient
@@ -23,6 +24,7 @@ from app.search.engine import RRFEngine
 from app.search.expansion import QueryExpander
 from app.search.fallback import DEGRADED
 from app.search.rerank import RerankConfig, RerankPipeline
+from app.search.threshold import ScoreThresholdConfig, ScoreThresholdFilter
 from app.search.window import WindowContextExpander
 from app.storage.filters import SearchFilters
 from app.storage.interfaces import BaseTextSearch, BaseVectorStore
@@ -47,6 +49,18 @@ def _filter_results(results: list[SearchResult], filters: SearchFilters) -> list
     return [r.model_copy(update={"rank": i}) for i, r in enumerate(kept, start=1)]
 
 
+def _merge_rerank_config(cfg: RerankConfig, tcfg: ScoreThresholdConfig) -> RerankConfig:
+    if (cfg.min_score is None and tcfg.min_rerank_score is not None) or (
+        cfg.min_keep == 0 and tcfg.min_keep > 0
+    ):
+        return replace(
+            cfg,
+            min_score=tcfg.min_rerank_score if cfg.min_score is None else cfg.min_score,
+            min_keep=tcfg.min_keep if cfg.min_keep == 0 else cfg.min_keep,
+        )
+    return cfg
+
+
 class HybridSearchPipeline:
     """Orquestra busca densa e esparsa em paralelo, fusão RRF e reranking opcional."""
 
@@ -68,6 +82,7 @@ class HybridSearchPipeline:
         fallback_on_embedding_error: bool = False,
         window_expander: WindowContextExpander | None = None,
         require_tenant: bool = False,
+        threshold_config: ScoreThresholdConfig | None = None,
     ) -> None:
         if not isinstance(collection, str) or not collection.strip() or "\x00" in collection:
             raise ValueError("collection inválida ou vazia")
@@ -93,20 +108,33 @@ class HybridSearchPipeline:
         self._text_search = text_search
         self._embedder = embedder
         self._rrf = rrf if rrf is not None else RRFEngine()
-        if isinstance(reranker, RerankPipeline) or reranker is None:
-            self._reranker: RerankPipeline | None = reranker
+        tcfg = threshold_config if threshold_config is not None else ScoreThresholdConfig()
+        if reranker is None:
+            self._reranker: RerankPipeline | None = None
+        elif isinstance(reranker, RerankPipeline):
+            merged = _merge_rerank_config(reranker.config, tcfg)
+            self._reranker = (
+                reranker
+                if merged is reranker.config
+                else RerankPipeline(reranker._reranker, merged)
+            )
         else:
             cfg = (
-                rerank_config
+                _merge_rerank_config(rerank_config, tcfg)
                 if rerank_config is not None
-                else RerankConfig(candidates=rerank_candidates)
+                else RerankConfig(
+                    candidates=rerank_candidates,
+                    min_score=tcfg.min_rerank_score,
+                    min_keep=tcfg.min_keep,
+                )
             )
             self._reranker = RerankPipeline(reranker, cfg)
         self._expander = expander
         self._expansion_weight = float(expansion_weight)
         self._collection = collection
         self._candidate_multiplier = candidate_multiplier
-        self._min_vector_score = float(min_vector_score)
+        self._min_vector_score = max(float(min_vector_score), tcfg.min_vector_score)
+        self._threshold = ScoreThresholdFilter(tcfg)
         self._rerank_candidates = (
             max(rerank_candidates, self._reranker.config.candidates)
             if self._reranker is not None
@@ -174,6 +202,8 @@ class HybridSearchPipeline:
             res = await self._vector_store.search_vector(target, vector, **kw)
             if filters is not None and not self._vector_accepts_filters:
                 res = _filter_results(res, filters)
+            if self._min_vector_score > 0.0 and res:
+                res = self._threshold.filter_dense(res, min_score=self._min_vector_score).kept
             return res
 
         async def run_one_sparse(q_text: str) -> list[SearchResult]:
@@ -183,6 +213,8 @@ class HybridSearchPipeline:
             res = await self._text_search.search_text(target, q_text, **kw)
             if filters is not None and not self._text_accepts_filters:
                 res = _filter_results(res, filters)
+            if self._threshold.config.min_sparse_score > 0.0:
+                res = self._threshold.filter_sparse(res).kept
             return res
 
         async def run_sparse() -> list[SearchResult]:
@@ -193,7 +225,7 @@ class HybridSearchPipeline:
             if not runs:
                 return []
             weights = {name: 1.0 if name == "q0" else self._expansion_weight for name in runs}
-            return self._rrf.fuse_many(runs, weights=weights, top_k=sparse_k)
+            return self._rrf.fuse_many(runs, weights=weights, top_k=sparse_k, min_rrf_score=0.0)
 
         if body.alpha == 1.0:
             dense_results, sparse_results = await run_dense(), []
@@ -205,11 +237,28 @@ class HybridSearchPipeline:
         if dense_degraded:
             DEGRADED.set("lexical")
         effective_alpha = 0.0 if dense_degraded else body.alpha
-        fused_all = self._rrf.fuse(dense_results, sparse_results, alpha=effective_alpha)
+        rrf_cut = max(
+            getattr(self._rrf, "min_rrf_score", 0.0), self._threshold.config.min_rrf_score
+        )
+        if rrf_cut > 0.0:
+            fused_all = self._rrf.fuse(
+                dense_results, sparse_results, alpha=effective_alpha, min_rrf_score=0.0
+            )
+            fused_all = self._threshold.filter_rrf(fused_all, min_score=rrf_cut).kept
+        else:
+            fused_all = self._rrf.fuse(dense_results, sparse_results, alpha=effective_alpha)
         total_found = len(fused_all)
 
         if self._reranker is not None and fused_all:
             results = await self._reranker.rerank_results(clean_query, fused_all, top_k=body.top_k)
+            rcfg = self._reranker.config
+            if (
+                rcfg.min_score is not None
+                and rcfg.max_per_document is None
+                and len(fused_all) <= max(body.top_k, rcfg.candidates)
+                and len(results) < body.top_k
+            ):
+                total_found = len(results)
         else:
             results = fused_all[: body.top_k]
 

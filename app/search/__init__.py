@@ -26,6 +26,12 @@ from app.search.rrf import (
     RRFMergedResult,
     compute_rrf,
 )
+from app.search.threshold import (
+    ScoreThresholdConfig,
+    ScoreThresholdFilter,
+    ThresholdReport,
+    filter_by_score,
+)
 from app.search.window import (
     ChunkWindowReader,
     WindowConfig,
@@ -52,7 +58,10 @@ __all__ = [
     "RouteDecision",
     "RouteTarget",
     "RouterConfig",
+    "ScoreThresholdConfig",
+    "ScoreThresholdFilter",
     "SemanticRouter",
+    "ThresholdReport",
     "WindowConfig",
     "WindowContextExpander",
     "compress_results",
@@ -60,6 +69,7 @@ __all__ = [
     "compute_rrf",
     "expand_query",
     "expand_window_context",
+    "filter_by_score",
     "fuse_results",
     "rerank_rrf_results",
     "route_query",

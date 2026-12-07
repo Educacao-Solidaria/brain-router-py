@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     gateway_url: HttpUrl | None = None
     gateway_api_key: SecretStr | None = None
 
+    min_vector_score: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    min_sparse_score: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    min_rrf_score: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    min_rerank_score: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+
     @field_validator("log_level", mode="before")
     @classmethod
     def _upper_log_level(cls, value: object) -> object:
