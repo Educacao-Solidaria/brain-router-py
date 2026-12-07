@@ -3,6 +3,7 @@
 from app.search.engine import RRFEngine, fuse_results
 from app.search.expansion import ExpandedQuery, QueryExpander, expand_query
 from app.search.pipeline import HybridSearchPipeline
+from app.search.rerank import RerankConfig, RerankPipeline, rerank_rrf_results
 from app.search.rrf import (
     RankedCandidate,
     RRFConfig,
@@ -25,10 +26,13 @@ __all__ = [
     "RRFEngine",
     "RRFMergedResult",
     "RankedCandidate",
+    "RerankConfig",
+    "RerankPipeline",
     "WindowConfig",
     "WindowContextExpander",
     "compute_rrf",
     "expand_query",
     "expand_window_context",
     "fuse_results",
+    "rerank_rrf_results",
 ]
