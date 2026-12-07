@@ -142,6 +142,9 @@ class GenerateRagAnswerInput(BaseModel):
     use_router: bool = Field(True, description="Avalia via SemanticRouter se a pergunta exige RAG")
     compress_context: bool = Field(True, description="Comprime contexto antes de gerar")
     stream: bool = Field(True, description="Usa chamada SSE direta para streaming de geração")
+    annotate_citations: bool = Field(
+        False, description="Substitui [N] por [Fonte: arquivo #chunk] e anexa rodapé Fontes"
+    )
 
 
 class AnswerCitation(BaseModel):
@@ -153,6 +156,7 @@ class AnswerCitation(BaseModel):
     source_uri: str | None = None
     title: str | None = None
     score: float
+    reference: str | None = None
 
 
 class GenerateRagAnswerOutput(BaseModel):
@@ -160,10 +164,12 @@ class GenerateRagAnswerOutput(BaseModel):
 
     query: str
     answer: str
+    annotated_answer: str | None = None
     route: str
     used_rag: bool
     model: str
     citations: list[AnswerCitation] = Field(default_factory=list)
+    cited_indices: list[int] = Field(default_factory=list)
     tokens_streamed: int = Field(0, ge=0)
     context_tokens: int = Field(0, ge=0)
     total_found: int = Field(0, ge=0)
