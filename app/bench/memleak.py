@@ -64,6 +64,15 @@ class Profile:
         return [diff for diff in diffs if diff.size_diff > 0][:10]
 
 
+def _adopt_intern_table() -> None:
+    """Força o resize inicial da tabela global `sys.intern` já sob o `tracemalloc` antes do run."""
+    base = tracemalloc.get_traced_memory()[0]
+    for i in range(100_000):
+        sys.intern(f"\x00_memleak_intern_adopt_{i}")
+        if tracemalloc.get_traced_memory()[0] - base >= 262_144:
+            break
+
+
 async def profile(
     call: Call, *, clients: int, seconds: float, warmup: float, interval: float = 1.0
 ) -> Profile:
@@ -77,12 +86,12 @@ async def profile(
             f"{clients=}, {interval=}, {warmup=}, {seconds=}"
         )
     loop = asyncio.get_running_loop()
-    warm_at, deadline = loop.time() + warmup, loop.time() + seconds
     # 16 B por amostra: num objeto por amostra (~320 B), o próprio profiler pareceria vazamento.
     calls, traced = array("q"), array("q")
     warm: list[tracemalloc.Snapshot] = []  # o retrato do fim do aquecimento
     done, busy, opened, idle = 0, 0, asyncio.Event(), asyncio.Event()
     opened.set()
+    warm_at, deadline = 0.0, 0.0
 
     async def client(n: int) -> None:
         nonlocal done, busy
@@ -125,6 +134,8 @@ async def profile(
     started = not tracemalloc.is_tracing()  # ligado de fora (PYTHONTRACEMALLOC): fica ligado
     if started:
         tracemalloc.start()
+        _adopt_intern_table()
+    warm_at, deadline = loop.time() + warmup, loop.time() + seconds
     try:
         async with asyncio.TaskGroup() as group:
             group.create_task(sampler())
