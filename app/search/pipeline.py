@@ -22,6 +22,7 @@ from app.schemas.mcp import HybridSearchInput, HybridSearchOutput
 from app.search.engine import RRFEngine
 from app.search.expansion import QueryExpander
 from app.search.fallback import DEGRADED
+from app.search.window import WindowContextExpander
 from app.storage.filters import SearchFilters
 from app.storage.interfaces import BaseTextSearch, BaseVectorStore
 
@@ -62,6 +63,7 @@ class HybridSearchPipeline:
         min_vector_score: float = 0.0,
         rerank_candidates: int = DEFAULT_RERANK_CANDIDATES,
         fallback_on_embedding_error: bool = False,
+        window_expander: WindowContextExpander | None = None,
     ) -> None:
         if not isinstance(collection, str) or not collection.strip() or "\x00" in collection:
             raise ValueError("collection inválida ou vazia")
@@ -95,6 +97,7 @@ class HybridSearchPipeline:
         self._min_vector_score = float(min_vector_score)
         self._rerank_candidates = rerank_candidates
         self._fallback_on_embedding_error = bool(fallback_on_embedding_error)
+        self._window_expander = window_expander
         self._vector_accepts_filters = _accepts_filters(vector_store.search_vector)
         self._text_accepts_filters = _accepts_filters(text_search.search_text)
 
@@ -199,6 +202,11 @@ class HybridSearchPipeline:
             ]
         else:
             results = fused_all[: body.top_k]
+
+        if self._window_expander is not None and results:
+            results = await self._window_expander.expand_results(
+                results, collection=target, tenant_id=body.tenant_id
+            )
 
         elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
         return HybridSearchOutput(

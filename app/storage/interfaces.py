@@ -1,5 +1,6 @@
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 
 from app.errors.exceptions import CollectionNotFoundError
 from app.schemas.domain import Chunk, SearchResult
@@ -145,3 +146,22 @@ class InMemoryVectorStore(BaseVectorStore, BaseTextSearch):
 
     async def count_chunks(self, collection_name: str) -> int:
         return len(self._collections.get(collection_name, []))
+
+    async def fetch_document_chunks(
+        self,
+        collection_name: str,
+        document_ids: Sequence[str],
+        *,
+        tenant_id: str | None = None,
+    ) -> list[Chunk]:
+        if collection_name not in self._collections:
+            raise CollectionNotFoundError(collection_name)
+        wanted = {doc_id for doc_id in document_ids if doc_id}
+        if not wanted:
+            return []
+        return [
+            c
+            for c in self._collections[collection_name]
+            if c.document_id in wanted
+            and (tenant_id is None or c.metadata.get("tenant_id") == tenant_id)
+        ]

@@ -9,8 +9,15 @@ from app.search.rrf import (
     RRFMergedResult,
     compute_rrf,
 )
+from app.search.window import (
+    ChunkWindowReader,
+    WindowConfig,
+    WindowContextExpander,
+    expand_window_context,
+)
 
 __all__ = [
+    "ChunkWindowReader",
     "ExpandedQuery",
     "HybridSearchPipeline",
     "QueryExpander",
@@ -18,7 +25,10 @@ __all__ = [
     "RRFEngine",
     "RRFMergedResult",
     "RankedCandidate",
+    "WindowConfig",
+    "WindowContextExpander",
     "compute_rrf",
     "expand_query",
+    "expand_window_context",
     "fuse_results",
 ]
