@@ -19,8 +19,9 @@ REVISIONS = [
     "0003_fulltext_portuguese",
     "0004_report_indexes",
     "0005_hnsw_cosine_index",
+    "0006_user_feedback",
 ]
-FIRST, TABLES, FULLTEXT, REPORTS, HNSW = REVISIONS
+FIRST, TABLES, FULLTEXT, REPORTS, HNSW, FEEDBACK = REVISIONS
 REPORT_INDEXES = [
     "ix_chunks_pending_embedding",
     "ix_chunks_zero_embedding",
@@ -210,6 +211,20 @@ def test_downgrade_sql_drops_the_hnsw_cosine_index_concurrently() -> None:
     assert _autocommit_block(buffer.getvalue()) == [
         "DROP INDEX CONCURRENTLY IF EXISTS ix_chunks_embedding_hnsw;"
     ]
+
+
+def test_upgrade_and_downgrade_sql_for_user_feedback() -> None:
+    config, buf = _config()
+    command.upgrade(config, f"{HNSW}:{FEEDBACK}", sql=True)
+    up_sql = " ".join(buf.getvalue().split())
+    assert "CREATE TABLE user_feedback (" in up_sql and "CHECK (rating IN (-1, 1))" in up_sql
+    assert "CREATE INDEX ix_user_feedback_tenant_col ON user_feedback" in up_sql
+
+    config, down_buf = _config()
+    command.downgrade(config, f"{FEEDBACK}:{HNSW}", sql=True)
+    down_sql = down_buf.getvalue()
+    assert down_sql.index("DROP INDEX") < down_sql.index("DROP TABLE")
+    assert "CASCADE" not in down_sql.upper()
 
 
 def test_alembic_ini_does_not_carry_a_database_url() -> None:
