@@ -1,4 +1,4 @@
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -76,6 +76,9 @@ class DeleteDocumentOutput(BaseModel):
     message: str
 
 
+EvalMetricName = Literal["faithfulness", "relevance", "context_precision", "context_recall"]
+
+
 class EvalMetric(BaseModel):
     """Métrica individual de avaliação de qualidade."""
 
@@ -88,10 +91,29 @@ class EvalMetric(BaseModel):
 class EvalRunInput(BaseModel):
     """Parâmetros de entrada da MCP Tool `run_eval`."""
 
-    query: str = Field(..., description="Pergunta enviada ao modelo")
-    response: str = Field(..., description="Resposta gerada pelo pipeline")
-    contexts: list[str] = Field(..., description="Trechos recuperados pelo RAG")
+    query: str = Field("", description="Pergunta enviada ao modelo")
+    response: str = Field("", description="Resposta gerada pelo pipeline")
+    contexts: list[str] = Field(default_factory=list, description="Trechos recuperados pelo RAG")
     ground_truth: str | None = Field(None, description="Resposta ideal de referência")
+    suite: Literal["single", "dataset_gate"] = Field(
+        "single",
+        description="Modo de execução: pontual (`single`) ou suíte sintética (`dataset_gate`)",
+    )
+    metrics: list[EvalMetricName] | None = Field(
+        None, description="Métricas selecionadas (padrão: todas)"
+    )
+    threshold: float | None = Field(
+        None, ge=0.0, le=1.0, description="Limiar opcional de aprovação"
+    )
+    sample_size: int = Field(20, ge=1, le=200, description="Amostras na suíte `dataset_gate`")
+
+    @model_validator(mode="after")
+    def _validate_single_query(self) -> "EvalRunInput":
+        if self.suite == "single" and not self.query.strip():
+            raise ValueError("query não pode ser vazia no modo single")
+        if self.metrics is not None and not self.metrics:
+            raise ValueError("metrics não pode ser lista vazia")
+        return self
 
 
 class EvalRunOutput(BaseModel):
@@ -101,6 +123,10 @@ class EvalRunOutput(BaseModel):
     overall_score: float = Field(..., ge=0.0, le=1.0)
     passed_all: bool
     evaluation_id: str
+    suite: str = "single"
+    sample_count: int = Field(1, ge=1)
+    duration_ms: float = Field(0.0, ge=0.0)
+    summary: str = ""
 
 
 class RouteQueryInput(BaseModel):

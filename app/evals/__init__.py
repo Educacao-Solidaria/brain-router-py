@@ -6,6 +6,7 @@ from app.evals.context import (
     ContextPrecisionEvaluator,
     ContextRecallEvaluator,
 )
+from app.evals.dataset import generate_dataset as generate_dataset_samples
 from app.evals.faithfulness import (
     ChatJudge,
     ClaimVerdict,
@@ -44,4 +45,5 @@ __all__ = [
     "RelevanceConfig",
     "RelevanceVerdict",
     "extract_claims",
+    "generate_dataset_samples",
 ]

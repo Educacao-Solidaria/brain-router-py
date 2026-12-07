@@ -18,6 +18,13 @@ from app.mcp.citations import (
     annotate_citations,
     format_source_label,
 )
+from app.mcp.eval import (
+    RUN_EVAL_DESCRIPTION,
+    RUN_EVAL_TOOL,
+    EvalHandler,
+    register_run_eval,
+    run_eval_handler,
+)
 from app.mcp.prompts import (
     PROMPT_COMPARE_EVIDENCES,
     PROMPT_EXTRACT_FACTS,
@@ -87,6 +94,7 @@ __all__ = [
     "CollectionSummary",
     "DELETE_DOCUMENT_DESCRIPTION",
     "DELETE_DOCUMENT_TOOL",
+    "EvalHandler",
     "FastMCPServer",
     "GENERATE_RAG_ANSWER_DESCRIPTION",
     "GENERATE_RAG_ANSWER_TOOL",
@@ -107,6 +115,8 @@ __all__ = [
     "RESOURCE_INDICES_URI",
     "ROUTE_QUERY_DESCRIPTION",
     "ROUTE_QUERY_TOOL",
+    "RUN_EVAL_DESCRIPTION",
+    "RUN_EVAL_TOOL",
     "RagResourceCatalog",
     "ResourceRegistration",
     "RouteHandler",
@@ -131,7 +141,9 @@ __all__ = [
     "register_index_document",
     "register_rag_resources",
     "register_route_query",
+    "register_run_eval",
     "route_query_handler",
+    "run_eval_handler",
     "semantic_route_handler",
     "serve_sse",
     "serve_stdio",

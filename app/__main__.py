@@ -177,6 +177,7 @@ def _mcp(args: argparse.Namespace) -> int:
         register_index_document,
         register_rag_resources,
         register_route_query,
+        register_run_eval,
         vector_delete_handler,
     )
     from app.mcp.transport import serve_sse, serve_stdio
@@ -214,6 +215,7 @@ def _mcp(args: argparse.Namespace) -> int:
         register_generate_rag_answer(
             server, search=pipeline, llm=gateway, router=router, compressor=ContextCompressor()
         )
+    register_run_eval(server, judge=gateway, embedder=embedder)
     register_default_prompts(server)
     register_rag_resources(server, vector_store)
 
