@@ -1,0 +1,153 @@
+"""Pipeline integrado de busca híbrida (`HybridSearchPipeline`): dense + sparse + RRF.
+
+Conecta sanitização de entrada (`sanitize_text`), embedding da consulta (`BaseEmbeddingClient`),
+busca paralela vetorial (`BaseVectorStore`) e textual (`BaseTextSearch`), fusão (`RRFEngine`)
+e reranking opcional (`BaseRerankerClient`), implementando diretamente o contrato `SearchHandler`.
+"""
+
+import asyncio
+import math
+import time
+
+from app.clients.interfaces import BaseEmbeddingClient, BaseRerankerClient
+from app.errors.exceptions import EmbeddingServiceError
+from app.log import get_logger
+from app.perf import timed
+from app.sanitize import sanitize_text
+from app.schemas.domain import SearchResult
+from app.schemas.mcp import HybridSearchInput, HybridSearchOutput
+from app.search.engine import RRFEngine
+from app.search.fallback import DEGRADED
+from app.storage.interfaces import BaseTextSearch, BaseVectorStore
+
+DEFAULT_CANDIDATE_MULTIPLIER = 2
+DEFAULT_RERANK_CANDIDATES = 20
+MAX_CANDIDATES = 100
+
+log = get_logger(__name__)
+
+
+class HybridSearchPipeline:
+    """Orquestra busca densa e esparsa em paralelo, fusão RRF e reranking opcional."""
+
+    def __init__(
+        self,
+        *,
+        vector_store: BaseVectorStore,
+        text_search: BaseTextSearch,
+        embedder: BaseEmbeddingClient,
+        rrf: RRFEngine | None = None,
+        reranker: BaseRerankerClient | None = None,
+        collection: str = "default",
+        candidate_multiplier: int = DEFAULT_CANDIDATE_MULTIPLIER,
+        min_vector_score: float = 0.0,
+        rerank_candidates: int = DEFAULT_RERANK_CANDIDATES,
+        fallback_on_embedding_error: bool = False,
+    ) -> None:
+        if not isinstance(collection, str) or not collection.strip() or "\x00" in collection:
+            raise ValueError("collection inválida ou vazia")
+        if type(candidate_multiplier) is not int or candidate_multiplier < 1:
+            raise ValueError(f"candidate_multiplier deve ser >= 1, veio {candidate_multiplier!r}")
+        if (
+            not isinstance(min_vector_score, int | float)
+            or type(min_vector_score) is bool
+            or not math.isfinite(min_vector_score)
+        ):
+            raise ValueError(f"min_vector_score deve ser finito, veio {min_vector_score!r}")
+        if type(rerank_candidates) is not int or rerank_candidates < 1:
+            raise ValueError(f"rerank_candidates deve ser >= 1, veio {rerank_candidates!r}")
+
+        self._vector_store = vector_store
+        self._text_search = text_search
+        self._embedder = embedder
+        self._rrf = rrf if rrf is not None else RRFEngine()
+        self._reranker = reranker
+        self._collection = collection
+        self._candidate_multiplier = candidate_multiplier
+        self._min_vector_score = float(min_vector_score)
+        self._rerank_candidates = rerank_candidates
+        self._fallback_on_embedding_error = bool(fallback_on_embedding_error)
+
+    @timed("search.hybrid")
+    async def search(
+        self, body: HybridSearchInput, *, collection: str | None = None
+    ) -> HybridSearchOutput:
+        """Executa o fluxo completo de busca híbrida para `body`."""
+        target = collection if collection is not None else self._collection
+        if not isinstance(target, str) or not target.strip() or "\x00" in target:
+            raise ValueError("collection inválida ou vazia")
+
+        started = time.perf_counter()
+        clean_query = sanitize_text(body.query).strip()
+        if not clean_query:
+            return HybridSearchOutput(
+                query=body.query,
+                results=[],
+                total_found=0,
+                execution_time_ms=round((time.perf_counter() - started) * 1000, 3),
+            )
+
+        fetch_k = min(MAX_CANDIDATES, max(body.top_k, body.top_k * self._candidate_multiplier))
+        if self._reranker is not None:
+            fetch_k = min(MAX_CANDIDATES, max(fetch_k, self._rerank_candidates))
+
+        dense_degraded = False
+
+        async def run_dense() -> list[SearchResult]:
+            nonlocal dense_degraded
+            try:
+                vector = await self._embedder.embed_query(clean_query)
+            except EmbeddingServiceError as exc:
+                if not self._fallback_on_embedding_error or body.alpha >= 1.0:
+                    raise
+                log.warning("search.dense_degraded", reason=exc.message)
+                dense_degraded = True
+                return []
+            return await self._vector_store.search_vector(
+                target, vector, limit=fetch_k, min_score=self._min_vector_score
+            )
+
+        async def run_sparse() -> list[SearchResult]:
+            return await self._text_search.search_text(target, clean_query, limit=fetch_k)
+
+        if body.alpha == 1.0:
+            dense_results, sparse_results = await run_dense(), []
+        elif body.alpha == 0.0:
+            dense_results, sparse_results = [], await run_sparse()
+        else:
+            dense_results, sparse_results = await asyncio.gather(run_dense(), run_sparse())
+
+        if dense_degraded:
+            DEGRADED.set("lexical")
+        effective_alpha = 0.0 if dense_degraded else body.alpha
+        fused_all = self._rrf.fuse(dense_results, sparse_results, alpha=effective_alpha)
+        total_found = len(fused_all)
+
+        if self._reranker is not None and fused_all:
+            pool = fused_all[: max(body.top_k, self._rerank_candidates)]
+            scores_by_id = {r.chunk.id: (r.dense_score, r.sparse_score) for r in pool}
+            reranked = await self._reranker.rerank(
+                clean_query, [r.chunk for r in pool], top_n=min(body.top_k, len(pool))
+            )
+            results = [
+                r.model_copy(
+                    update={
+                        "dense_score": scores_by_id.get(r.chunk.id, (None, None))[0],
+                        "sparse_score": scores_by_id.get(r.chunk.id, (None, None))[1],
+                    }
+                )
+                for r in reranked
+            ]
+        else:
+            results = fused_all[: body.top_k]
+
+        elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
+        return HybridSearchOutput(
+            query=body.query,
+            results=results,
+            total_found=total_found,
+            execution_time_ms=elapsed_ms,
+        )
+
+    async def __call__(self, body: HybridSearchInput) -> HybridSearchOutput:
+        return await self.search(body)
