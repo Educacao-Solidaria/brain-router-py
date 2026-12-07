@@ -13,6 +13,11 @@ from app.evals.metrics import (
     ContextRelevanceEvaluator,
     FaithfulnessEvaluator,
 )
+from app.evals.relevance import (
+    LLMRelevanceEvaluator,
+    RelevanceConfig,
+    RelevanceVerdict,
+)
 
 __all__ = [
     "AnswerRelevanceEvaluator",
@@ -25,5 +30,8 @@ __all__ = [
     "FaithfulnessConfig",
     "FaithfulnessEvaluator",
     "LLMFaithfulnessEvaluator",
+    "LLMRelevanceEvaluator",
+    "RelevanceConfig",
+    "RelevanceVerdict",
     "extract_claims",
 ]
