@@ -11,6 +11,7 @@ from app.errors.exceptions import BrainRouterError
 from app.log import get_logger
 from app.mcp.server import FastMCPServer
 from app.metrics import measured_search
+from app.parsers import parse_document
 from app.perf import timed
 from app.sanitize import sanitize_text
 from app.schemas.mcp import (
@@ -129,11 +130,14 @@ def vector_index_handler(
             raise BrainRouterError(
                 "title vazio depois da limpeza", code="validation_error", http_status=422
             )
-        content = sanitize_text(body.content)
-        if not content.strip():
+        parsed = parse_document(
+            body.content, uri, default_format="markdown" if use_markdown else "text"
+        )
+        if parsed.is_empty:
             raise BrainRouterError(
                 "content vazio depois da limpeza", code="validation_error", http_status=422
             )
+        content = parsed.content
 
         key = json.dumps(
             [tenant, collection, uri, body.chunk_size, body.chunk_overlap, embedder.dimension]
@@ -142,7 +146,7 @@ def vector_index_handler(
         digest.update(b"\n" + content.encode())
         doc_id = digest.hexdigest()[:32]
 
-        chunker = chunk_markdown if (use_markdown or uri.lower().endswith(".md")) else chunk_text
+        chunker = chunk_markdown if (use_markdown or parsed.format == "markdown") else chunk_text
         chunks = chunker(
             content,
             doc_id,
@@ -155,11 +159,13 @@ def vector_index_handler(
                 "content vazio depois da limpeza", code="validation_error", http_status=422
             )
         vectors = await embedder.embed_documents([c.content for c in chunks])
+        extra = {k: v for k, v in parsed.metadata.items() if k not in ("position", "source_uri")}
         rows = [
             c.model_copy(
                 update={
                     "embedding": vec,
                     "metadata": {
+                        **extra,
                         **c.metadata,
                         "title": title,
                         "source_uri": uri,
