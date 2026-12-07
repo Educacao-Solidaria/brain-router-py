@@ -14,6 +14,13 @@ from app.evals.faithfulness import (
     LLMFaithfulnessEvaluator,
     extract_claims,
 )
+from app.evals.hallucination import (
+    HallucinationConfig,
+    HallucinationDetector,
+    HallucinationReport,
+    HallucinationVerdict,
+    SentenceFinding,
+)
 from app.evals.interfaces import BaseEvaluator, EvalInput, EvalOutput
 from app.evals.metrics import (
     AnswerRelevanceEvaluator,
@@ -40,10 +47,15 @@ __all__ = [
     "EvalOutput",
     "FaithfulnessConfig",
     "FaithfulnessEvaluator",
+    "HallucinationConfig",
+    "HallucinationDetector",
+    "HallucinationReport",
+    "HallucinationVerdict",
     "LLMFaithfulnessEvaluator",
     "LLMRelevanceEvaluator",
     "RelevanceConfig",
     "RelevanceVerdict",
+    "SentenceFinding",
     "extract_claims",
     "generate_dataset_samples",
 ]
