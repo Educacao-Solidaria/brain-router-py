@@ -184,3 +184,28 @@ async def test_ensure_hnsw_index_handles_existing_recreate_and_concurrent_ddl() 
         f"CREATE INDEX IF NOT EXISTS {DEFAULT_HNSW_INDEX} ON chunks "
         "USING hnsw (embedding vector_cosine_ops) WITH (m = 24, ef_construction = 96)",
     ]
+
+
+async def test_fetch_document_chunks_and_error_masking() -> None:
+    proxy = MagicMock()
+    proxy.all.return_value = [
+        SimpleNamespace(id="d1:0", document_id="d1", content="A", token_count=1, metadata={}),
+        SimpleNamespace(id="d1:1", document_id="d1", content="B", token_count=1, metadata=None),
+    ]
+    db, _, conn = _fake_db(execute_result=proxy)
+    pg = PgVectorStore(db, dimension=3)
+    assert await pg.fetch_document_chunks("col", [" ", ""]) == []
+    conn.execute.assert_not_awaited()
+    rows = await pg.fetch_document_chunks("col", ["d1", "d1"], tenant_id="t1")
+    assert [r.id for r in rows] == ["d1:0", "d1:1"]
+    stmt, params = conn.execute.await_args.args
+    assert "jsonb_array_elements_text" in str(stmt) and "d.tenant_id = :tenant_id" in str(stmt)
+    assert params == {"collection": "col", "doc_ids": '["d1"]', "tenant_id": "t1"}
+
+    pg_err = asyncpg.PostgresError("boom")
+    pg_err.sqlstate = "42P01"
+    orig = Exception()
+    orig.__cause__ = pg_err
+    conn.execute.side_effect = DBAPIError("SELECT", {}, orig)
+    with pytest.raises(DatabaseQueryError, match="SQLSTATE 42P01"):
+        await pg.fetch_document_chunks("col", ["d1"])

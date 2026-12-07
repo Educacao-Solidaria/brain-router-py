@@ -47,6 +47,12 @@ _COUNT_CHUNKS = text(
     "SELECT count(*) FROM chunks AS c JOIN documents AS d ON d.id = c.document_id "
     "WHERE d.collection_id = :collection"
 )
+_FETCH_SQL = (
+    "SELECT c.id, c.document_id, c.content, c.token_count, c.metadata "
+    "FROM chunks AS c JOIN documents AS d ON d.id = c.document_id "
+    "WHERE d.collection_id = :collection "
+    "AND c.document_id IN (SELECT jsonb_array_elements_text(CAST(CAST(:doc_ids AS text) AS jsonb)))"
+)
 _DELETE_COLLECTION = text("DELETE FROM documents WHERE collection_id = :collection")
 _DELETE_DOC_BY_ID = text(
     "WITH victim_docs AS ("
@@ -264,6 +270,40 @@ class PgVectorStore(BaseVectorStore):
             return await self._db.read(run)
         except _DB_ERRORS as exc:
             raise DatabaseQueryError(f"count_chunks: {_describe(exc)}") from exc
+
+    async def fetch_document_chunks(
+        self, collection_name: str, document_ids: Sequence[str], *, tenant_id: str | None = None
+    ) -> list[Chunk]:
+        """Recupera chunks dos `document_ids` em lote para expansão de janela deslizante."""
+        _check_collection(collection_name)
+        if tenant_id is not None:
+            _check_collection(tenant_id)
+        unique = list(dict.fromkeys(d for d in document_ids if isinstance(d, str) and d.strip()))
+        if not unique:
+            return []
+        clause = " AND d.tenant_id = :tenant_id" if tenant_id is not None else ""
+        stmt = text(f"{_FETCH_SQL}{clause} ORDER BY c.document_id, c.id")
+        params = {"collection": collection_name, "doc_ids": json.dumps(unique)} | (
+            {"tenant_id": tenant_id} if tenant_id is not None else {}
+        )
+
+        async def run(session: AsyncSession) -> list[Chunk]:
+            rows = (await (await session.connection()).execute(stmt, params)).all()
+            return [
+                Chunk(
+                    id=r.id,
+                    document_id=r.document_id,
+                    content=r.content,
+                    token_count=int(r.token_count),
+                    metadata=dict(r.metadata or {}),
+                )
+                for r in rows
+            ]
+
+        try:
+            return await self._db.read(run)
+        except _DB_ERRORS as exc:
+            raise DatabaseQueryError(f"fetch_document_chunks: {_describe(exc)}") from exc
 
     async def ensure_hnsw_index(
         self,
