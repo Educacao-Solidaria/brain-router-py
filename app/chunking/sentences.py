@@ -50,7 +50,7 @@ def split_paragraphs(text: str) -> list[Span]:
     """Parágrafos separados por linha em branco (uma ou mais)."""
     spans: list[Span] = []
     start = 0
-    for match in _PARAGRAPH_BREAK.finditer(text):
+    while (match := _PARAGRAPH_BREAK.search(text, start)) is not None:
         spans.append(_strip(text, start, match.start()))
         start = match.end()
     spans.append(_strip(text, start, len(text)))
@@ -76,9 +76,9 @@ def split_sentences(text: str, start: int = 0, end: int | None = None) -> list[S
     """Sentenças de `text[start:end]`, com spans relativos a `text` inteiro."""
     end = len(text) if end is None else end
     spans: list[Span] = []
-    begin = start
-    for match in _TERMINATOR.finditer(text, start, end):
-        after = match.end()
+    begin = pos = start
+    while (match := _TERMINATOR.search(text, pos, end)) is not None:
+        pos = after = match.end()
         while after < end and text[after].isspace():
             after += 1
         if after == end:
@@ -88,7 +88,7 @@ def split_sentences(text: str, start: int = 0, end: int | None = None) -> list[S
         punctuation = match.group().rstrip("\"'”’»)]")
         if punctuation == "." and _is_abbreviation(text, match.start(), begin):
             continue
-        spans.append(_strip(text, begin, match.end()))
+        spans.append(_strip(text, begin, pos))
         begin = after
     spans.append(_strip(text, begin, end))
     return [span for span in spans if span[0] < span[1]]

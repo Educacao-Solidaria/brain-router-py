@@ -1,7 +1,10 @@
 """Chunking semântico: sentenças pt-BR, parágrafos, teto de tokens e sobreposição."""
 
+import asyncio
+
 import pytest
 
+from app.bench.memleak import MAX_BYTES_PER_CALL, profile
 from app.chunking import chunk_text, split_paragraphs, split_sentences
 from app.schemas import Chunk, ChunkPosition
 
@@ -201,3 +204,15 @@ def test_any_valid_size_covers_every_word_and_always_moves_forward() -> None:
             assert all(i in covered for i, char in enumerate(text) if not char.isspace())
             starts = [_position(chunk).start_char for chunk in chunks]
             assert starts == sorted(set(starts)), (max_tokens, overlap)
+
+
+async def test_sentence_splitting_has_no_tracemalloc_scanner_retention() -> None:
+    text = "A matrícula abre em março.\n\nA bolsa cobre 50% para renda de até 2 salários mínimos."
+
+    async def call(_c: int, _n: int) -> None:
+        for st, en in split_paragraphs(text):
+            split_sentences(text, st, en)
+        await asyncio.sleep(0)
+
+    prof = await profile(call, clients=4, seconds=1.6, warmup=0.4, interval=0.15)
+    assert prof.bytes_per_call() <= MAX_BYTES_PER_CALL
