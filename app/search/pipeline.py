@@ -26,6 +26,7 @@ from app.search.rerank import RerankConfig, RerankPipeline
 from app.search.window import WindowContextExpander
 from app.storage.filters import SearchFilters
 from app.storage.interfaces import BaseTextSearch, BaseVectorStore
+from app.storage.tenancy import filter_results_by_tenant, resolve_tenant
 
 DEFAULT_CANDIDATE_MULTIPLIER = 2
 DEFAULT_RERANK_CANDIDATES = 20
@@ -66,6 +67,7 @@ class HybridSearchPipeline:
         rerank_candidates: int = DEFAULT_RERANK_CANDIDATES,
         fallback_on_embedding_error: bool = False,
         window_expander: WindowContextExpander | None = None,
+        require_tenant: bool = False,
     ) -> None:
         if not isinstance(collection, str) or not collection.strip() or "\x00" in collection:
             raise ValueError("collection inválida ou vazia")
@@ -112,6 +114,7 @@ class HybridSearchPipeline:
         )
         self._fallback_on_embedding_error = bool(fallback_on_embedding_error)
         self._window_expander = window_expander
+        self._require_tenant = bool(require_tenant)
         self._vector_accepts_filters = _accepts_filters(vector_store.search_vector)
         self._text_accepts_filters = _accepts_filters(text_search.search_text)
 
@@ -124,7 +127,13 @@ class HybridSearchPipeline:
         if not isinstance(target, str) or not target.strip() or "\x00" in target:
             raise ValueError("collection inválida ou vazia")
 
-        filters = SearchFilters.from_search_input(body)
+        eff_tenant = resolve_tenant(body.tenant_id, require=self._require_tenant)
+        scoped_body = (
+            body.model_copy(update={"tenant_id": eff_tenant})
+            if eff_tenant != body.tenant_id
+            else body
+        )
+        filters = SearchFilters.from_search_input(scoped_body)
         started = time.perf_counter()
         clean_query = sanitize_text(body.query).strip()
         if not clean_query:
@@ -206,8 +215,9 @@ class HybridSearchPipeline:
 
         if self._window_expander is not None and results:
             results = await self._window_expander.expand_results(
-                results, collection=target, tenant_id=body.tenant_id
+                results, collection=target, tenant_id=eff_tenant
             )
+        results = filter_results_by_tenant(results, eff_tenant)
 
         elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
         return HybridSearchOutput(

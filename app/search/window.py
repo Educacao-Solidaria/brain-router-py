@@ -202,14 +202,17 @@ class WindowContextExpander:
         groups: list[tuple[tuple[str, Any], SearchResult, list[Chunk], int, int, int]] = []
         for res in results:
             a = res.chunk
-            key = (a.document_id, a.metadata.get("tenant_id"))
+            a_ten = a.metadata.get("tenant_id")
+            if tenant_id is not None and a_ten is not None and a_ten != tenant_id:
+                continue
+            t_id = tenant_id if tenant_id is not None else a_ten
+            key = (a.document_id, t_id)
             if key not in cache:
                 base = by_doc.get(a.document_id, [])
-                t_id = key[1]
                 cache[key] = (
                     base
                     if t_id is None
-                    else [c for c in base if c.metadata.get("tenant_id") in (None, t_id)]
+                    else [c for c in base if c.metadata.get("tenant_id") == t_id]
                 )
             dc = cache[key]
             if (idx := next((i for i, c in enumerate(dc) if c.id == a.id), None)) is None:

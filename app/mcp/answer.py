@@ -22,6 +22,7 @@ from app.schemas.mcp import (
 from app.search.compressor import ContextCompressor
 from app.search.fallback import DEGRADED
 from app.search.router import SemanticRouter
+from app.storage.tenancy import resolve_tenant
 
 GENERATE_RAG_ANSWER_TOOL = "generate_rag_answer"
 GENERATE_RAG_ANSWER_DESCRIPTION = (
@@ -70,6 +71,7 @@ def rag_answer_handler(
 
     async def generate(params: GenerateRagAnswerInput) -> GenerateRagAnswerOutput:
         started = time.perf_counter()
+        eff_tenant = resolve_tenant(params.tenant_id)
         clean_q = sanitize_text(params.query).strip()
         if not clean_q:
             raise BrainRouterError(
@@ -90,7 +92,7 @@ def rag_answer_handler(
                         query=clean_q,
                         top_k=params.top_k,
                         alpha=params.alpha,
-                        tenant_id=params.tenant_id,
+                        tenant_id=eff_tenant,
                         filter_metadata=params.filter_metadata,
                     )
                 )

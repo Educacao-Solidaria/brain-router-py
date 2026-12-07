@@ -73,3 +73,12 @@ class RerankServiceError(BrainRouterError):
             code="RERANK_SERVICE_ERROR",
             http_status=502,
         )
+
+
+class TenantIsolationError(BrainRouterError):
+    def __init__(self, message: str = "Acesso negado a recurso de outro tenant") -> None:
+        super().__init__(
+            message=message,
+            code="TENANT_FORBIDDEN",
+            http_status=403,
+        )

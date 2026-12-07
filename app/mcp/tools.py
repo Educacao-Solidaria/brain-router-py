@@ -28,6 +28,7 @@ from app.search.fallback import DEGRADED
 from app.search.router import RouterConfig, SemanticRouter
 from app.storage.interfaces import BaseVectorStore, InMemoryVectorStore
 from app.storage.pgvector import PgVectorStore
+from app.storage.tenancy import TenantScopedVectorStore, resolve_tenant
 
 HYBRID_SEARCH_TOOL = "hybrid_search"
 HYBRID_SEARCH_DESCRIPTION = (
@@ -76,12 +77,13 @@ def hybrid_search_handler(
 
     @timed("mcp.hybrid_search")
     async def handle(params: HybridSearchInput) -> HybridSearchOutput:
+        eff_tenant = resolve_tenant(params.tenant_id)
         clean_query = sanitize_text(params.query).strip()
         if not clean_query:
             return HybridSearchOutput(
                 query=params.query, results=[], total_found=0, execution_time_ms=0.0
             )
-        sanitized = params.model_copy(update={"query": clean_query})
+        sanitized = params.model_copy(update={"query": clean_query, "tenant_id": eff_tenant})
         mark = DEGRADED.set(None)
         try:
             return await runner(sanitized)
@@ -133,7 +135,8 @@ def vector_index_handler(
 
     async def index(body: IndexDocumentInput) -> IndexDocumentOutput:
         uri = _check_identifier("source_uri", body.source_uri)
-        tenant = _check_identifier("tenant_id", body.tenant_id)
+        raw_t = body.tenant_id if "tenant_id" in body.model_fields_set else None
+        tenant = resolve_tenant(raw_t) or _check_identifier("tenant_id", body.tenant_id)
         title = sanitize_text(body.title).strip()
         if not title:
             raise BrainRouterError(
@@ -230,12 +233,15 @@ def register_index_document(
     )
 
 
-def vector_delete_handler(vector_store: PgVectorStore | InMemoryVectorStore) -> DeleteHandler:
+def vector_delete_handler(
+    vector_store: PgVectorStore | InMemoryVectorStore | TenantScopedVectorStore,
+) -> DeleteHandler:
     """Handler atômico de remoção de documento e seus chunks em `PgVectorStore` ou memória."""
 
     async def delete(body: DeleteDocumentInput) -> DeleteDocumentOutput:
         col = _check_identifier("collection_id", body.collection_id)
-        tenant = _check_identifier("tenant_id", body.tenant_id)
+        raw_t = body.tenant_id if "tenant_id" in body.model_fields_set else None
+        tenant = resolve_tenant(raw_t) or _check_identifier("tenant_id", body.tenant_id)
         doc_id = (
             _check_identifier("document_id", body.document_id)
             if body.document_id is not None
@@ -246,7 +252,7 @@ def vector_delete_handler(vector_store: PgVectorStore | InMemoryVectorStore) -> 
             if body.source_uri is not None
             else None
         )
-        if isinstance(vector_store, PgVectorStore):
+        if isinstance(vector_store, PgVectorStore | TenantScopedVectorStore):
             docs_del, chunks_del = await vector_store.delete_document(
                 col, document_id=doc_id, source_uri=uri, tenant_id=tenant
             )
