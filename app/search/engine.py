@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from app.schemas.domain import Chunk, SearchResult
 from app.search.dedup import deduplicate, min_max_normalize
 from app.search.rrf import RankedCandidate, RRFConfig, compute_rrf
+from app.search.threshold import _check_nonneg, filter_by_score
 
 DEFAULT_RRF_K = 60
 
@@ -39,11 +40,13 @@ class RRFEngine:
         deduplicate_results: bool = True,
         min_overlap: float = 0.5,
         normalize_rrf: bool = False,
+        min_rrf_score: float = 0.0,
     ) -> None:
         self.k = _check_positive_int(k, "k")
         self.deduplicate_results = bool(deduplicate_results)
         self.min_overlap = _check_unit_float(min_overlap, "min_overlap")
         self.normalize_rrf = bool(normalize_rrf)
+        self.min_rrf_score = _check_nonneg(min_rrf_score, "min_rrf_score")
 
     def fuse(
         self,
@@ -52,6 +55,7 @@ class RRFEngine:
         *,
         alpha: float = 0.5,
         top_k: int | None = None,
+        min_rrf_score: float | None = None,
     ) -> list[SearchResult]:
         """Combina resultados densos e esparsos usando `alpha` (`1.0` denso, `0.0` esparso)."""
         alpha_val = _check_unit_float(alpha, "alpha")
@@ -63,7 +67,7 @@ class RRFEngine:
         if alpha_val < 1.0:
             runs["sparse"] = sparse_results
             weights["sparse"] = 1.0 - alpha_val
-        return self.fuse_many(runs, weights=weights, top_k=top_k)
+        return self.fuse_many(runs, weights=weights, top_k=top_k, min_rrf_score=min_rrf_score)
 
     def fuse_many(
         self,
@@ -71,10 +75,13 @@ class RRFEngine:
         *,
         weights: Mapping[str, float] | None = None,
         top_k: int | None = None,
+        min_rrf_score: float | None = None,
     ) -> list[SearchResult]:
         """Funde múltiplos rankings nomeados preservando `dense_score` e `sparse_score`."""
         if top_k is not None:
             _check_positive_int(top_k, "top_k")
+        if min_rrf_score is not None:
+            _check_nonneg(min_rrf_score, "min_rrf_score")
         if not runs:
             return []
 
@@ -149,6 +156,9 @@ class RRFEngine:
         else:
             results = [r.model_copy(update={"rank": idx}) for idx, r in enumerate(results, start=1)]
 
+        cut = self.min_rrf_score if min_rrf_score is None else min_rrf_score
+        if cut > 0.0 and results:
+            results = filter_by_score(results, cut, score_attr="rrf_score", stage="rrf").kept
         return results[:top_k] if top_k is not None else results
 
 
@@ -162,6 +172,7 @@ def fuse_results(
     deduplicate_results: bool = True,
     min_overlap: float = 0.5,
     normalize_rrf: bool = False,
+    min_rrf_score: float = 0.0,
 ) -> list[SearchResult]:
     """Atalho funcional para combinar listas `dense` e `sparse` com `RRFEngine`."""
     engine = RRFEngine(
@@ -169,5 +180,6 @@ def fuse_results(
         deduplicate_results=deduplicate_results,
         min_overlap=min_overlap,
         normalize_rrf=normalize_rrf,
+        min_rrf_score=min_rrf_score,
     )
     return engine.fuse(dense_results, sparse_results, alpha=alpha, top_k=top_k)

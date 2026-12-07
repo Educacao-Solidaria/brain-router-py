@@ -179,7 +179,12 @@ def _mcp(args: argparse.Namespace) -> int:
         vector_delete_handler,
     )
     from app.mcp.transport import serve_sse, serve_stdio
-    from app.search import ContextCompressor, HybridSearchPipeline, SemanticRouter
+    from app.search import (
+        ContextCompressor,
+        HybridSearchPipeline,
+        ScoreThresholdConfig,
+        SemanticRouter,
+    )
     from app.settings import get_settings
     from app.storage import PgFullTextSearch, PgVectorStore
 
@@ -192,7 +197,10 @@ def _mcp(args: argparse.Namespace) -> int:
     server = FastMCPServer(name="brain-router", version=__version__)
     vector_store = PgVectorStore(db)
     pipeline = HybridSearchPipeline(
-        vector_store=vector_store, text_search=PgFullTextSearch(db), embedder=embedder
+        vector_store=vector_store,
+        text_search=PgFullTextSearch(db),
+        embedder=embedder,
+        threshold_config=ScoreThresholdConfig.from_settings(settings),
     )
     router = SemanticRouter()
     register_hybrid_search(server, pipeline)
