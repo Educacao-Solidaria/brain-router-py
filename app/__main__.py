@@ -173,10 +173,11 @@ def _mcp(args: argparse.Namespace) -> int:
         register_delete_document,
         register_hybrid_search,
         register_index_document,
+        register_route_query,
         vector_delete_handler,
     )
     from app.mcp.transport import serve_sse, serve_stdio
-    from app.search import HybridSearchPipeline
+    from app.search import HybridSearchPipeline, SemanticRouter
     from app.settings import get_settings
     from app.storage import PgFullTextSearch, PgVectorStore
 
@@ -193,6 +194,7 @@ def _mcp(args: argparse.Namespace) -> int:
     register_hybrid_search(server, pipeline)
     register_index_document(server, index_handler(db, embedder, model=embedder.model))
     register_delete_document(server, vector_delete_handler(vector_store))
+    register_route_query(server, SemanticRouter())
     register_default_prompts(server)
 
     async def _close() -> None:
