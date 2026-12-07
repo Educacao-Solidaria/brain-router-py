@@ -127,3 +127,44 @@ class RouteQueryOutput(BaseModel):
     reason: str
     matched_signals: list[str] = Field(default_factory=list)
     suggested_top_k: int | None = None
+
+
+class GenerateRagAnswerInput(BaseModel):
+    """Parâmetros de entrada da MCP Tool `generate_rag_answer`."""
+
+    query: str = Field(..., min_length=1, description="Pergunta do usuário")
+    top_k: int = Field(5, ge=1, le=50, description="Máximo de trechos recuperados")
+    alpha: float = Field(0.5, ge=0.0, le=1.0, description="Peso denso vs esparso na busca")
+    tenant_id: str | None = Field(None, description="Filtro opcional de tenant")
+    filter_metadata: dict[str, Any] | None = Field(None, description="Filtros de metadados")
+    model: str = Field("openai/gpt-4o-mini", min_length=1, description="Modelo de geração")
+    max_context_tokens: int = Field(3000, ge=50, le=32000, description="Teto de tokens de contexto")
+    use_router: bool = Field(True, description="Avalia via SemanticRouter se a pergunta exige RAG")
+    compress_context: bool = Field(True, description="Comprime contexto antes de gerar")
+    stream: bool = Field(True, description="Usa chamada SSE direta para streaming de geração")
+
+
+class AnswerCitation(BaseModel):
+    """Citação `[index]` referenciada na resposta gerada."""
+
+    index: int = Field(..., ge=1)
+    chunk_id: str
+    document_id: str
+    source_uri: str | None = None
+    title: str | None = None
+    score: float
+
+
+class GenerateRagAnswerOutput(BaseModel):
+    """Retorno estruturado da MCP Tool `generate_rag_answer`."""
+
+    query: str
+    answer: str
+    route: str
+    used_rag: bool
+    model: str
+    citations: list[AnswerCitation] = Field(default_factory=list)
+    tokens_streamed: int = Field(0, ge=0)
+    context_tokens: int = Field(0, ge=0)
+    total_found: int = Field(0, ge=0)
+    execution_time_ms: float = Field(..., ge=0.0)

@@ -15,7 +15,7 @@
 
 import asyncio
 import json
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, datetime
 from typing import Any, Self
 
@@ -42,6 +42,32 @@ class GatewayError(BrainRouterError):
         super().__init__(
             message=f"Falha no flow-gateway-go: {message}", code="GATEWAY_ERROR", http_status=502
         )
+
+
+_SSE_DONE = object()
+
+
+def _parse_sse_delta(raw_line: str) -> str | object:
+    line = raw_line.removesuffix("\r")
+    if not line or line.startswith(":") or not line.startswith("data:"):
+        return ""
+    data = line.removeprefix("data:").lstrip()
+    if data == "[DONE]":
+        return _SSE_DONE
+    try:
+        chunk = json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise GatewayError("evento SSE fora do formato JSON") from exc
+    if not isinstance(chunk, dict):
+        raise GatewayError("evento SSE inválido")
+    if isinstance(err := chunk.get("error"), dict):
+        raise GatewayError(str(err.get("message") or "erro no stream"))
+    choices = chunk.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    delta = choices[0].get("delta") if isinstance(choices[0], dict) else None
+    content = delta.get("content") if isinstance(delta, dict) else None
+    return content if isinstance(content, str) else ""
 
 
 class Usage(BaseModel):
@@ -148,6 +174,37 @@ class GatewayClient:
             finish_reason=choice.finish_reason,
             usage=completion.usage,
         )
+
+    async def stream_chat(
+        self, messages: list[dict[str, str]], *, model: str, **options: Any
+    ) -> AsyncIterator[str]:
+        """Streaming SSE direto de `POST /v1/chat/completions`, emitindo deltas de conteúdo."""
+        if not messages:
+            raise ValueError("messages não pode ser vazia")
+        payload = {**options, "model": model, "messages": messages, "stream": True}
+        try:
+            async with self._http.stream(
+                "POST", CHAT_PATH, json=payload, headers=trace_headers()
+            ) as response:
+                if not response.is_success:
+                    await response.aread()
+                    raise GatewayError(f"HTTP {response.status_code}: {_error_detail(response)}")
+                buf = ""
+                async for piece in response.aiter_text():
+                    *lines, buf = (buf + piece).split("\n")
+                    for raw_line in lines:
+                        if (delta := _parse_sse_delta(raw_line)) is _SSE_DONE:
+                            return
+                        if isinstance(delta, str) and delta:
+                            yield delta
+                if buf.strip():
+                    last = _parse_sse_delta(buf)
+                    if isinstance(last, str) and last:
+                        yield last
+        except GatewayError:
+            raise
+        except httpx.HTTPError as exc:
+            raise GatewayError(type(exc).__name__) from exc
 
     def notify(self, event: str, data: Mapping[str, Any]) -> bool:
         """Enfileira o evento sem esperar. False se a fila está cheia ou o cliente fechou."""

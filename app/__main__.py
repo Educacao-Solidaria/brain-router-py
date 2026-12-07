@@ -163,6 +163,7 @@ def _migrate(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 
 
 def _mcp(args: argparse.Namespace) -> int:
+    from app.clients.gateway import GatewayClient
     from app.clients.openrouter import OpenRouterEmbeddingClient
     from app.db import Database
     from app.ingest import index_handler
@@ -171,13 +172,14 @@ def _mcp(args: argparse.Namespace) -> int:
         FastMCPServer,
         register_default_prompts,
         register_delete_document,
+        register_generate_rag_answer,
         register_hybrid_search,
         register_index_document,
         register_route_query,
         vector_delete_handler,
     )
     from app.mcp.transport import serve_sse, serve_stdio
-    from app.search import HybridSearchPipeline, SemanticRouter
+    from app.search import ContextCompressor, HybridSearchPipeline, SemanticRouter
     from app.settings import get_settings
     from app.storage import PgFullTextSearch, PgVectorStore
 
@@ -186,18 +188,26 @@ def _mcp(args: argparse.Namespace) -> int:
     configure_logging(settings.log_level, json=settings.log_json, stream=sys.stderr)
     db = Database.from_settings(settings)
     embedder = OpenRouterEmbeddingClient.from_settings(settings)
+    gateway = GatewayClient.from_settings(settings) if settings.gateway_url is not None else None
     server = FastMCPServer(name="brain-router", version=__version__)
     vector_store = PgVectorStore(db)
     pipeline = HybridSearchPipeline(
         vector_store=vector_store, text_search=PgFullTextSearch(db), embedder=embedder
     )
+    router = SemanticRouter()
     register_hybrid_search(server, pipeline)
     register_index_document(server, index_handler(db, embedder, model=embedder.model))
     register_delete_document(server, vector_delete_handler(vector_store))
-    register_route_query(server, SemanticRouter())
+    register_route_query(server, router)
+    if gateway is not None:
+        register_generate_rag_answer(
+            server, search=pipeline, llm=gateway, router=router, compressor=ContextCompressor()
+        )
     register_default_prompts(server)
 
     async def _close() -> None:
+        if gateway is not None:
+            await gateway.aclose()
         await embedder.aclose()
         await db.dispose()
 
