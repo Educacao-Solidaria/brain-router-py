@@ -6,8 +6,11 @@ e reranking opcional (`BaseRerankerClient`), implementando diretamente o contrat
 """
 
 import asyncio
+import inspect
 import math
 import time
+from collections.abc import Callable
+from typing import Any
 
 from app.clients.interfaces import BaseEmbeddingClient, BaseRerankerClient
 from app.errors.exceptions import EmbeddingServiceError
@@ -18,6 +21,7 @@ from app.schemas.domain import SearchResult
 from app.schemas.mcp import HybridSearchInput, HybridSearchOutput
 from app.search.engine import RRFEngine
 from app.search.fallback import DEGRADED
+from app.storage.filters import SearchFilters
 from app.storage.interfaces import BaseTextSearch, BaseVectorStore
 
 DEFAULT_CANDIDATE_MULTIPLIER = 2
@@ -25,6 +29,18 @@ DEFAULT_RERANK_CANDIDATES = 20
 MAX_CANDIDATES = 100
 
 log = get_logger(__name__)
+
+
+def _accepts_filters(fn: Callable[..., Any]) -> bool:
+    try:
+        return "filters" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _filter_results(results: list[SearchResult], filters: SearchFilters) -> list[SearchResult]:
+    kept = [r for r in results if filters.matches_chunk(r.chunk)]
+    return [r.model_copy(update={"rank": i}) for i, r in enumerate(kept, start=1)]
 
 
 class HybridSearchPipeline:
@@ -67,6 +83,8 @@ class HybridSearchPipeline:
         self._min_vector_score = float(min_vector_score)
         self._rerank_candidates = rerank_candidates
         self._fallback_on_embedding_error = bool(fallback_on_embedding_error)
+        self._vector_accepts_filters = _accepts_filters(vector_store.search_vector)
+        self._text_accepts_filters = _accepts_filters(text_search.search_text)
 
     @timed("search.hybrid")
     async def search(
@@ -77,6 +95,7 @@ class HybridSearchPipeline:
         if not isinstance(target, str) or not target.strip() or "\x00" in target:
             raise ValueError("collection inválida ou vazia")
 
+        filters = SearchFilters.from_search_input(body)
         started = time.perf_counter()
         clean_query = sanitize_text(body.query).strip()
         if not clean_query:
@@ -90,6 +109,10 @@ class HybridSearchPipeline:
         fetch_k = min(MAX_CANDIDATES, max(body.top_k, body.top_k * self._candidate_multiplier))
         if self._reranker is not None:
             fetch_k = min(MAX_CANDIDATES, max(fetch_k, self._rerank_candidates))
+        use_mem_v = filters is not None and not self._vector_accepts_filters
+        use_mem_t = filters is not None and not self._text_accepts_filters
+        dense_k = MAX_CANDIDATES if use_mem_v else fetch_k
+        sparse_k = MAX_CANDIDATES if use_mem_t else fetch_k
 
         dense_degraded = False
 
@@ -103,12 +126,22 @@ class HybridSearchPipeline:
                 log.warning("search.dense_degraded", reason=exc.message)
                 dense_degraded = True
                 return []
-            return await self._vector_store.search_vector(
-                target, vector, limit=fetch_k, min_score=self._min_vector_score
-            )
+            kw: dict[str, Any] = {"limit": dense_k, "min_score": self._min_vector_score}
+            if filters is not None and self._vector_accepts_filters:
+                kw["filters"] = filters
+            res = await self._vector_store.search_vector(target, vector, **kw)
+            if filters is not None and not self._vector_accepts_filters:
+                res = _filter_results(res, filters)
+            return res
 
         async def run_sparse() -> list[SearchResult]:
-            return await self._text_search.search_text(target, clean_query, limit=fetch_k)
+            kw: dict[str, Any] = {"limit": sparse_k}
+            if filters is not None and self._text_accepts_filters:
+                kw["filters"] = filters
+            res = await self._text_search.search_text(target, clean_query, **kw)
+            if filters is not None and not self._text_accepts_filters:
+                res = _filter_results(res, filters)
+            return res
 
         if body.alpha == 1.0:
             dense_results, sparse_results = await run_dense(), []

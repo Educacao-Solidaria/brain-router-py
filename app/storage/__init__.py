@@ -1,3 +1,4 @@
+from app.storage.filters import SearchFilters, build_where
 from app.storage.fulltext import PgFullTextSearch
 from app.storage.interfaces import (
     BaseTextSearch,
@@ -12,4 +13,6 @@ __all__ = [
     "InMemoryVectorStore",
     "PgFullTextSearch",
     "PgVectorStore",
+    "SearchFilters",
+    "build_where",
 ]
