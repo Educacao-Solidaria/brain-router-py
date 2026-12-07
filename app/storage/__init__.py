@@ -1,3 +1,8 @@
+from app.storage.feedback import (
+    BaseFeedbackStore,
+    InMemoryFeedbackStore,
+    PgFeedbackStore,
+)
 from app.storage.filters import SearchFilters, build_where
 from app.storage.fulltext import PgFullTextSearch
 from app.storage.interfaces import (
@@ -20,9 +25,12 @@ from app.storage.tenancy import (
 )
 
 __all__ = [
+    "BaseFeedbackStore",
     "BaseTextSearch",
     "BaseVectorStore",
+    "InMemoryFeedbackStore",
     "InMemoryVectorStore",
+    "PgFeedbackStore",
     "PgFullTextSearch",
     "PgVectorStore",
     "SearchFilters",
