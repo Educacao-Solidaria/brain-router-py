@@ -43,6 +43,10 @@ def build_parser() -> argparse.ArgumentParser:
     migrate.add_argument("--timeout", type=float, default=60.0, help="segundos de cada espera")
     migrate.add_argument("--seed", type=Path, metavar="PASTA", help="indexa a pasta (idempotente)")
     migrate.add_argument("program", nargs=argparse.REMAINDER, metavar="-- COMANDO")
+    mcp = commands.add_parser("mcp", help="inicia o servidor FastMCP (stdio ou sse)")
+    mcp.add_argument("--transport", choices=("stdio", "sse"), default="stdio")
+    mcp.add_argument("--host", default="127.0.0.1", help="host do transporte sse")
+    mcp.add_argument("--port", type=int, default=8001, help="porta do transporte sse")
     return parser
 
 
@@ -158,6 +162,44 @@ def _migrate(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     os.execvp(program[0], program)  # assume o PID (o 1, no container) e recebe o SIGTERM
 
 
+def _mcp(args: argparse.Namespace) -> int:
+    from app.clients.openrouter import OpenRouterEmbeddingClient
+    from app.db import Database
+    from app.ingest import index_handler
+    from app.log import configure_logging, shutdown_logging
+    from app.mcp import FastMCPServer, register_hybrid_search, register_index_document
+    from app.mcp.transport import serve_sse, serve_stdio
+    from app.search import HybridSearchPipeline
+    from app.settings import get_settings
+    from app.storage import PgFullTextSearch, PgVectorStore
+
+    settings = get_settings()
+    # Logs vão para stderr para manter stdout limpo no transporte stdio (NDJSON).
+    configure_logging(settings.log_level, json=settings.log_json, stream=sys.stderr)
+    db = Database.from_settings(settings)
+    embedder = OpenRouterEmbeddingClient.from_settings(settings)
+    server = FastMCPServer(name="brain-router", version=__version__)
+    pipeline = HybridSearchPipeline(
+        vector_store=PgVectorStore(db), text_search=PgFullTextSearch(db), embedder=embedder
+    )
+    register_hybrid_search(server, pipeline)
+    register_index_document(server, index_handler(db, embedder, model=embedder.model))
+
+    async def _close() -> None:
+        await embedder.aclose()
+        await db.dispose()
+
+    try:
+        if args.transport == "stdio":
+            asyncio.run(serve_stdio(server))
+        else:
+            serve_sse(server, host=args.host, port=args.port)
+    finally:
+        asyncio.run(_close())
+        shutdown_logging()
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -175,6 +217,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _report()
     if args.command == "migrate":
         return _migrate(args, parser)
+    if args.command == "mcp":
+        return _mcp(args)
     return 0
 
 
