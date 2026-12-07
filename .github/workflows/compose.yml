@@ -73,7 +73,7 @@ jobs:
           [ -z "$ports" ] || problem "o banco foi publicado no host: '$ports'"
           healthz 200 '"checks":{"postgres":"ok"}' || problem "/healthz do rag sem o banco ok"
           version=$(sql "SELECT version_num FROM alembic_version") || true
-          [ "$version" = 0004_report_indexes ] || problem "o rag não migrou ao subir: '$version'"
+          [ "$version" = 0005_hnsw_cosine_index ] || problem "o rag não migrou ao subir: '$version'"
           ext=$(sql "SELECT string_agg(extname, ',' ORDER BY extname) FROM pg_extension
                      WHERE extname IN ('vector', 'pg_trgm')") || true
           [ "$ext" = pg_trgm,vector ] || problem "extensões depois do initdb: '$ext'"
