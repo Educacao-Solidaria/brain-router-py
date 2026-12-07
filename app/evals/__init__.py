@@ -1,5 +1,11 @@
 """Módulo de avaliação e métricas de qualidade de RAG."""
 
+from app.evals.context import (
+    ChunkRelevanceVerdict,
+    ContextEvalConfig,
+    ContextPrecisionEvaluator,
+    ContextRecallEvaluator,
+)
 from app.evals.faithfulness import (
     ChatJudge,
     ClaimVerdict,
@@ -23,7 +29,11 @@ __all__ = [
     "AnswerRelevanceEvaluator",
     "BaseEvaluator",
     "ChatJudge",
+    "ChunkRelevanceVerdict",
     "ClaimVerdict",
+    "ContextEvalConfig",
+    "ContextPrecisionEvaluator",
+    "ContextRecallEvaluator",
     "ContextRelevanceEvaluator",
     "EvalInput",
     "EvalOutput",
