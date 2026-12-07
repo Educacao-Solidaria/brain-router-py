@@ -4,6 +4,14 @@ from app.search.engine import RRFEngine, fuse_results
 from app.search.expansion import ExpandedQuery, QueryExpander, expand_query
 from app.search.pipeline import HybridSearchPipeline
 from app.search.rerank import RerankConfig, RerankPipeline, rerank_rrf_results
+from app.search.router import (
+    IntentCategory,
+    RouteDecision,
+    RouterConfig,
+    RouteTarget,
+    SemanticRouter,
+    route_query,
+)
 from app.search.rrf import (
     RankedCandidate,
     RRFConfig,
@@ -21,6 +29,7 @@ __all__ = [
     "ChunkWindowReader",
     "ExpandedQuery",
     "HybridSearchPipeline",
+    "IntentCategory",
     "QueryExpander",
     "RRFConfig",
     "RRFEngine",
@@ -28,6 +37,10 @@ __all__ = [
     "RankedCandidate",
     "RerankConfig",
     "RerankPipeline",
+    "RouteDecision",
+    "RouteTarget",
+    "RouterConfig",
+    "SemanticRouter",
     "WindowConfig",
     "WindowContextExpander",
     "compute_rrf",
@@ -35,4 +48,5 @@ __all__ = [
     "expand_window_context",
     "fuse_results",
     "rerank_rrf_results",
+    "route_query",
 ]
