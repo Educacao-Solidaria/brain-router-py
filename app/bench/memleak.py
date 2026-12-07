@@ -67,9 +67,9 @@ class Profile:
 def _adopt_intern_table() -> None:
     """Força o resize inicial da tabela global `sys.intern` já sob o `tracemalloc` antes do run."""
     base = tracemalloc.get_traced_memory()[0]
-    for i in range(100_000):
+    for i in range(500_000):
         sys.intern(f"\x00_memleak_intern_adopt_{i}")
-        if tracemalloc.get_traced_memory()[0] - base >= 262_144:
+        if (i & 63) == 63 and tracemalloc.get_traced_memory()[0] - base >= 262_144:
             break
 
 

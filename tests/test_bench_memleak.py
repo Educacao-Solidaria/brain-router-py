@@ -71,7 +71,7 @@ async def test_released_memory_and_growth_in_the_warmup_pass(keep_for: float) ->
 async def test_ephemeral_pure_posix_path_does_not_trigger_intern_false_positive() -> None:
     async def call(client: int, n: int) -> None:
         _ = PurePosixPath(f"/tmp/memleak-{client}/{n % 4}/doc.md").suffix
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.001)
 
     result = await memleak.profile(call, **FAST)
     assert result.bytes_per_call() <= LIMIT and memleak.render(result, **SHOWN)[0]
