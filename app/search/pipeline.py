@@ -22,6 +22,7 @@ from app.schemas.mcp import HybridSearchInput, HybridSearchOutput
 from app.search.engine import RRFEngine
 from app.search.expansion import QueryExpander
 from app.search.fallback import DEGRADED
+from app.search.rerank import RerankConfig, RerankPipeline
 from app.search.window import WindowContextExpander
 from app.storage.filters import SearchFilters
 from app.storage.interfaces import BaseTextSearch, BaseVectorStore
@@ -55,7 +56,8 @@ class HybridSearchPipeline:
         text_search: BaseTextSearch,
         embedder: BaseEmbeddingClient,
         rrf: RRFEngine | None = None,
-        reranker: BaseRerankerClient | None = None,
+        reranker: BaseRerankerClient | RerankPipeline | None = None,
+        rerank_config: RerankConfig | None = None,
         expander: QueryExpander | None = None,
         expansion_weight: float = 0.5,
         collection: str = "default",
@@ -89,13 +91,25 @@ class HybridSearchPipeline:
         self._text_search = text_search
         self._embedder = embedder
         self._rrf = rrf if rrf is not None else RRFEngine()
-        self._reranker = reranker
+        if isinstance(reranker, RerankPipeline) or reranker is None:
+            self._reranker: RerankPipeline | None = reranker
+        else:
+            cfg = (
+                rerank_config
+                if rerank_config is not None
+                else RerankConfig(candidates=rerank_candidates)
+            )
+            self._reranker = RerankPipeline(reranker, cfg)
         self._expander = expander
         self._expansion_weight = float(expansion_weight)
         self._collection = collection
         self._candidate_multiplier = candidate_multiplier
         self._min_vector_score = float(min_vector_score)
-        self._rerank_candidates = rerank_candidates
+        self._rerank_candidates = (
+            max(rerank_candidates, self._reranker.config.candidates)
+            if self._reranker is not None
+            else rerank_candidates
+        )
         self._fallback_on_embedding_error = bool(fallback_on_embedding_error)
         self._window_expander = window_expander
         self._vector_accepts_filters = _accepts_filters(vector_store.search_vector)
@@ -186,20 +200,7 @@ class HybridSearchPipeline:
         total_found = len(fused_all)
 
         if self._reranker is not None and fused_all:
-            pool = fused_all[: max(body.top_k, self._rerank_candidates)]
-            scores_by_id = {r.chunk.id: (r.dense_score, r.sparse_score) for r in pool}
-            reranked = await self._reranker.rerank(
-                clean_query, [r.chunk for r in pool], top_n=min(body.top_k, len(pool))
-            )
-            results = [
-                r.model_copy(
-                    update={
-                        "dense_score": scores_by_id.get(r.chunk.id, (None, None))[0],
-                        "sparse_score": scores_by_id.get(r.chunk.id, (None, None))[1],
-                    }
-                )
-                for r in reranked
-            ]
+            results = await self._reranker.rerank_results(clean_query, fused_all, top_k=body.top_k)
         else:
             results = fused_all[: body.top_k]
 
