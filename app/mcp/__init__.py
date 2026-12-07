@@ -1,5 +1,14 @@
 """Módulo do servidor FastMCP para ferramentas do ecossistema RAG."""
 
+from app.mcp.answer import (
+    GENERATE_RAG_ANSWER_DESCRIPTION,
+    GENERATE_RAG_ANSWER_TOOL,
+    AnswerGenerator,
+    GenerateAnswerHandler,
+    generate_rag_answer_handler,
+    rag_answer_handler,
+    register_generate_rag_answer,
+)
 from app.mcp.prompts import (
     PROMPT_COMPARE_EVIDENCES,
     PROMPT_EXTRACT_FACTS,
@@ -46,10 +55,14 @@ from app.mcp.transport import (
 )
 
 __all__ = [
+    "AnswerGenerator",
     "CitationRef",
     "DELETE_DOCUMENT_DESCRIPTION",
     "DELETE_DOCUMENT_TOOL",
     "FastMCPServer",
+    "GENERATE_RAG_ANSWER_DESCRIPTION",
+    "GENERATE_RAG_ANSWER_TOOL",
+    "GenerateAnswerHandler",
     "HYBRID_SEARCH_DESCRIPTION",
     "HYBRID_SEARCH_TOOL",
     "INDEX_DOCUMENT_DESCRIPTION",
@@ -71,10 +84,13 @@ __all__ = [
     "delete_document_handler",
     "dispatch_jsonrpc_message",
     "format_evidence_blocks",
+    "generate_rag_answer_handler",
     "hybrid_search_handler",
     "index_document_handler",
+    "rag_answer_handler",
     "register_default_prompts",
     "register_delete_document",
+    "register_generate_rag_answer",
     "register_hybrid_search",
     "register_index_document",
     "register_route_query",
