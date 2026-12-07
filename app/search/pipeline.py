@@ -10,6 +10,7 @@ import inspect
 import math
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any
 
@@ -29,6 +30,7 @@ from app.search.window import WindowContextExpander
 from app.storage.filters import SearchFilters
 from app.storage.interfaces import BaseTextSearch, BaseVectorStore
 from app.storage.tenancy import filter_results_by_tenant, resolve_tenant
+from app.telemetry_bridge import TelemetryBridge
 
 DEFAULT_CANDIDATE_MULTIPLIER = 2
 DEFAULT_RERANK_CANDIDATES = 20
@@ -83,6 +85,7 @@ class HybridSearchPipeline:
         window_expander: WindowContextExpander | None = None,
         require_tenant: bool = False,
         threshold_config: ScoreThresholdConfig | None = None,
+        telemetry: TelemetryBridge | None = None,
     ) -> None:
         if not isinstance(collection, str) or not collection.strip() or "\x00" in collection:
             raise ValueError("collection inválida ou vazia")
@@ -143,6 +146,7 @@ class HybridSearchPipeline:
         self._fallback_on_embedding_error = bool(fallback_on_embedding_error)
         self._window_expander = window_expander
         self._require_tenant = bool(require_tenant)
+        self._telemetry = telemetry
         self._vector_accepts_filters = _accepts_filters(vector_store.search_vector)
         self._text_accepts_filters = _accepts_filters(text_search.search_text)
 
@@ -164,13 +168,68 @@ class HybridSearchPipeline:
         filters = SearchFilters.from_search_input(scoped_body)
         started = time.perf_counter()
         clean_query = sanitize_text(body.query).strip()
+        mode = "dense" if body.alpha == 1.0 else ("lexical" if body.alpha == 0.0 else "hybrid")
+        tel = self._telemetry
+        s_ctx = (
+            tel.span(target, mode=mode, top_k=body.top_k, alpha=body.alpha)
+            if tel
+            else nullcontext(None)
+        )
+        with s_ctx as sp:
+            if tel is not None:
+                tel.stage(
+                    "started",
+                    collection=target,
+                    mode=mode,
+                    top_k=body.top_k,
+                    alpha=body.alpha,
+                    has_filters=filters is not None,
+                    query_chars=len(clean_query),
+                )
+            try:
+                out, degraded = await self._search_body(
+                    body, target, eff_tenant, filters, started, clean_query
+                )
+            except Exception as exc:
+                if tel is not None:
+                    tel.stage(
+                        "failed",
+                        collection=target,
+                        mode=mode,
+                        error_type=type(exc).__qualname__,
+                        duration_ms=(time.perf_counter() - started) * 1000,
+                    )
+                raise
+            if sp is not None and sp.is_recording():
+                sp.set_attribute("brain_router.search.results", len(out.results))
+                sp.set_attribute("brain_router.search.degraded", degraded)
+            if tel is not None:
+                eff_m = "lexical" if degraded else mode
+                tel.stage(
+                    "completed",
+                    collection=target,
+                    mode=eff_m,
+                    degraded=degraded,
+                    total_found=out.total_found,
+                    results=out.results,
+                    duration_ms=out.execution_time_ms,
+                )
+            return out
+
+    async def _search_body(
+        self,
+        body: HybridSearchInput,
+        target: str,
+        eff_tenant: str | None,
+        filters: SearchFilters | None,
+        started: float,
+        clean_query: str,
+    ) -> tuple[HybridSearchOutput, bool]:
         if not clean_query:
+            ms = round((time.perf_counter() - started) * 1000, 3)
             return HybridSearchOutput(
-                query=body.query,
-                results=[],
-                total_found=0,
-                execution_time_ms=round((time.perf_counter() - started) * 1000, 3),
-            )
+                query=body.query, results=[], total_found=0, execution_time_ms=ms
+            ), False
 
         fetch_k = min(MAX_CANDIDATES, max(body.top_k, body.top_k * self._candidate_multiplier))
         if self._reranker is not None:
@@ -195,6 +254,13 @@ class HybridSearchPipeline:
                     raise
                 log.warning("search.dense_degraded", reason=exc.message)
                 dense_degraded = True
+                if self._telemetry is not None:
+                    self._telemetry.stage(
+                        "fallback",
+                        collection=target,
+                        mode="lexical",
+                        reason_code=type(exc).__name__,
+                    )
                 return []
             kw: dict[str, Any] = {"limit": dense_k, "min_score": self._min_vector_score}
             if filters is not None and self._vector_accepts_filters:
@@ -248,9 +314,28 @@ class HybridSearchPipeline:
         else:
             fused_all = self._rrf.fuse(dense_results, sparse_results, alpha=effective_alpha)
         total_found = len(fused_all)
+        if self._telemetry is not None:
+            self._telemetry.stage(
+                "retrieval",
+                collection=target,
+                dense_count=len(dense_results),
+                sparse_count=len(sparse_results),
+                fused_count=total_found,
+                degraded=dense_degraded,
+                duration_ms=(time.perf_counter() - started) * 1000,
+            )
 
         if self._reranker is not None and fused_all:
+            re_t0 = time.perf_counter()
             results = await self._reranker.rerank_results(clean_query, fused_all, top_k=body.top_k)
+            if self._telemetry is not None:
+                self._telemetry.stage(
+                    "rerank",
+                    collection=target,
+                    input_count=len(fused_all),
+                    output_count=len(results),
+                    duration_ms=(time.perf_counter() - re_t0) * 1000,
+                )
             rcfg = self._reranker.config
             if (
                 rcfg.min_score is not None
@@ -269,12 +354,10 @@ class HybridSearchPipeline:
         results = filter_results_by_tenant(results, eff_tenant)
 
         elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
-        return HybridSearchOutput(
-            query=body.query,
-            results=results,
-            total_found=total_found,
-            execution_time_ms=elapsed_ms,
+        out = HybridSearchOutput(
+            query=body.query, results=results, total_found=total_found, execution_time_ms=elapsed_ms
         )
+        return out, dense_degraded
 
     async def __call__(self, body: HybridSearchInput) -> HybridSearchOutput:
         return await self.search(body)

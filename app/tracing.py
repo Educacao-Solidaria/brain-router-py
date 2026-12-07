@@ -188,6 +188,18 @@ def reranker_span(model: str, query: str, documents: Sequence[str], top_n: int) 
         yield span
 
 
+@contextmanager
+def search_span(collection: str, *, mode: str, top_k: int, alpha: float) -> Iterator[Span]:
+    """Span RETRIEVER da orquestração híbrida (sem texto de usuário ou vetores)."""
+    with _span("hybrid_search", Kind.RETRIEVER) as span:
+        if span.is_recording():
+            span.set_attribute("brain_router.search.collection", collection)
+            span.set_attribute("brain_router.search.mode", mode)
+            span.set_attribute("brain_router.search.top_k", top_k)
+            span.set_attribute("brain_router.search.alpha", float(alpha))
+        yield span
+
+
 class TracedVectorStore(BaseVectorStore):
     """`BaseVectorStore` com span RETRIEVER em `search_vector` (o resto passa direto): o encaixe
     para a busca no pgvector, cuja implementação é do Luan. Entram a dimensão, o limite e, de cada
