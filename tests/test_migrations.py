@@ -18,8 +18,9 @@ REVISIONS = [
     "0002_documents_and_chunks",
     "0003_fulltext_portuguese",
     "0004_report_indexes",
+    "0005_hnsw_cosine_index",
 ]
-FIRST, TABLES, FULLTEXT, REPORTS = REVISIONS
+FIRST, TABLES, FULLTEXT, REPORTS, HNSW = REVISIONS
 REPORT_INDEXES = [
     "ix_chunks_pending_embedding",
     "ix_chunks_zero_embedding",
@@ -190,6 +191,25 @@ def test_downgrade_sql_drops_the_report_indexes_concurrently_in_reverse_order() 
     command.downgrade(config, f"{REPORTS}:{FULLTEXT}", sql=True)
     drops = [f"DROP INDEX CONCURRENTLY IF EXISTS {name};" for name in reversed(REPORT_INDEXES)]
     assert _autocommit_block(buffer.getvalue()) == drops
+
+
+def test_upgrade_sql_creates_the_hnsw_cosine_index_concurrently() -> None:
+    config, buffer = _config()
+    command.upgrade(config, f"{REPORTS}:{HNSW}", sql=True)
+    block = _autocommit_block(buffer.getvalue())
+    assert block == [
+        "DROP INDEX CONCURRENTLY IF EXISTS ix_chunks_embedding_hnsw;",
+        "CREATE INDEX CONCURRENTLY ix_chunks_embedding_hnsw ON chunks "
+        "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);",
+    ]
+
+
+def test_downgrade_sql_drops_the_hnsw_cosine_index_concurrently() -> None:
+    config, buffer = _config()
+    command.downgrade(config, f"{HNSW}:{REPORTS}", sql=True)
+    assert _autocommit_block(buffer.getvalue()) == [
+        "DROP INDEX CONCURRENTLY IF EXISTS ix_chunks_embedding_hnsw;"
+    ]
 
 
 def test_alembic_ini_does_not_carry_a_database_url() -> None:
