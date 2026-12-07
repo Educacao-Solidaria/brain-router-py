@@ -1,5 +1,13 @@
 """Módulo de algoritmos de busca e fusão para o motor RAG."""
 
+from app.search.compressor import (
+    CompressedChunk,
+    CompressionStats,
+    CompressorConfig,
+    ContextCompressor,
+    compress_results,
+    compress_text,
+)
 from app.search.engine import RRFEngine, fuse_results
 from app.search.expansion import ExpandedQuery, QueryExpander, expand_query
 from app.search.pipeline import HybridSearchPipeline
@@ -27,6 +35,10 @@ from app.search.window import (
 
 __all__ = [
     "ChunkWindowReader",
+    "CompressedChunk",
+    "CompressionStats",
+    "CompressorConfig",
+    "ContextCompressor",
     "ExpandedQuery",
     "HybridSearchPipeline",
     "IntentCategory",
@@ -43,6 +55,8 @@ __all__ = [
     "SemanticRouter",
     "WindowConfig",
     "WindowContextExpander",
+    "compress_results",
+    "compress_text",
     "compute_rrf",
     "expand_query",
     "expand_window_context",
