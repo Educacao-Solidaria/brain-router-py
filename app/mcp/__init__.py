@@ -25,7 +25,21 @@ from app.mcp.prompts import (
     format_evidence_blocks,
     register_default_prompts,
 )
-from app.mcp.server import FastMCPServer, PromptArgument, PromptRegistration, ToolRegistration
+from app.mcp.resources import (
+    RESOURCE_COLLECTIONS_URI,
+    RESOURCE_INDICES_URI,
+    CollectionSummary,
+    RagResourceCatalog,
+    VectorIndexInfo,
+    register_rag_resources,
+)
+from app.mcp.server import (
+    FastMCPServer,
+    PromptArgument,
+    PromptRegistration,
+    ResourceRegistration,
+    ToolRegistration,
+)
 from app.mcp.synthesizer import (
     CitationRef,
     PromptMode,
@@ -70,6 +84,7 @@ __all__ = [
     "CitationAnnotator",
     "CitationConfig",
     "CitationRef",
+    "CollectionSummary",
     "DELETE_DOCUMENT_DESCRIPTION",
     "DELETE_DOCUMENT_TOOL",
     "FastMCPServer",
@@ -88,12 +103,17 @@ __all__ = [
     "PromptMode",
     "PromptRegistration",
     "PromptSynthesizer",
+    "RESOURCE_COLLECTIONS_URI",
+    "RESOURCE_INDICES_URI",
     "ROUTE_QUERY_DESCRIPTION",
     "ROUTE_QUERY_TOOL",
+    "RagResourceCatalog",
+    "ResourceRegistration",
     "RouteHandler",
     "SynthesizedPrompt",
     "SynthesizerConfig",
     "ToolRegistration",
+    "VectorIndexInfo",
     "annotate_citations",
     "create_mcp_sse_app",
     "delete_document_handler",
@@ -109,6 +129,7 @@ __all__ = [
     "register_generate_rag_answer",
     "register_hybrid_search",
     "register_index_document",
+    "register_rag_resources",
     "register_route_query",
     "route_query_handler",
     "semantic_route_handler",
