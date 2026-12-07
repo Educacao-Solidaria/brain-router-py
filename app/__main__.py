@@ -188,6 +188,7 @@ def _mcp(args: argparse.Namespace) -> int:
     )
     from app.settings import get_settings
     from app.storage import PgFullTextSearch, PgVectorStore
+    from app.telemetry_bridge import TelemetryBridge
 
     settings = get_settings()
     # Logs vão para stderr para manter stdout limpo no transporte stdio (NDJSON).
@@ -202,6 +203,7 @@ def _mcp(args: argparse.Namespace) -> int:
         text_search=PgFullTextSearch(db),
         embedder=embedder,
         threshold_config=ScoreThresholdConfig.from_settings(settings),
+        telemetry=None if gateway is None else TelemetryBridge(gateway=gateway),
     )
     router = SemanticRouter()
     register_hybrid_search(server, pipeline)
