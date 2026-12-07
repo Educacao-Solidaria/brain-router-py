@@ -15,6 +15,7 @@ from app.db import Database
 from app.errors.exceptions import DatabaseQueryError
 from app.schemas.domain import Chunk, SearchResult
 from app.storage.bulk import insert_chunks
+from app.storage.filters import SearchFilters, build_where
 from app.storage.hnsw import (
     EF_SEARCH_RANGE,
     HnswBuildParams,
@@ -32,15 +33,16 @@ _UPSERT_DOC = text(
     "VALUES (:id, :collection_id, :title, :source_uri, :tenant_id) ON CONFLICT (id) DO NOTHING"
 )
 # `ORDER BY c.embedding <=> ...` ascendente preserva o HNSW; `<= 2.0` descarta `NaN` de zeros.
-_SEARCH_VECTOR = text(
+_SEARCH_BASE = (
     "SELECT c.id, c.document_id, c.content, c.token_count, c.metadata, "
     "1 - (c.embedding <=> CAST(CAST(:query AS text) AS vector)) AS score "
     "FROM chunks AS c JOIN documents AS d ON d.id = c.document_id "
     "WHERE d.collection_id = :collection AND c.embedding IS NOT NULL "
     "AND (c.embedding <=> CAST(CAST(:query AS text) AS vector)) <= 2.0 "
     "AND (1 - (c.embedding <=> CAST(CAST(:query AS text) AS vector))) >= :min_score "
-    "ORDER BY c.embedding <=> CAST(CAST(:query AS text) AS vector) LIMIT :limit"
 )
+_SEARCH_ORDER = "ORDER BY c.embedding <=> CAST(CAST(:query AS text) AS vector) LIMIT :limit"
+_SEARCH_VECTOR = text(_SEARCH_BASE + _SEARCH_ORDER)
 _COUNT_CHUNKS = text(
     "SELECT count(*) FROM chunks AS c JOIN documents AS d ON d.id = c.document_id "
     "WHERE d.collection_id = :collection"
@@ -126,6 +128,8 @@ class PgVectorStore(BaseVectorStore):
         query_vector: list[float],
         limit: int = 10,
         min_score: float = 0.0,
+        *,
+        filters: SearchFilters | None = None,
     ) -> list[SearchResult]:
         _check_collection(collection_name)
         self._check_vector(query_vector, "query_vector")
@@ -138,16 +142,21 @@ class PgVectorStore(BaseVectorStore):
 
         cap = min(limit, EF_SEARCH_RANGE[1])
         ef = ef_search_for(cap, recall=self.recall, filtered=self._filtered)
+        where_sql, filter_params = build_where(filters)
+        stmt = (
+            text(f"{_SEARCH_BASE}AND {where_sql} {_SEARCH_ORDER}") if where_sql else _SEARCH_VECTOR
+        )
         params = {
             "collection": collection_name,
             "query": json.dumps(query_vector, separators=(",", ":")),
             "min_score": float(min_score),
             "limit": limit,
+            **filter_params,
         }
 
         async def run(session: AsyncSession) -> list[SearchResult]:
             await apply_ef_search(session, ef)
-            rows = (await (await session.connection()).execute(_SEARCH_VECTOR, params)).all()
+            rows = (await (await session.connection()).execute(stmt, params)).all()
             out: list[SearchResult] = []
             for r in rows:
                 if r.score is None or not math.isfinite(r.score):

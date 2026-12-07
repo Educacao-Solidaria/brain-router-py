@@ -17,6 +17,7 @@ from app.db import Database
 from app.errors.exceptions import DatabaseQueryError
 from app.sanitize import sanitize_text
 from app.schemas.domain import Chunk, SearchResult
+from app.storage.filters import SearchFilters, build_where
 from app.storage.interfaces import BaseTextSearch
 
 MatchMode = Literal["websearch", "any"]
@@ -28,7 +29,7 @@ DEFAULT_NORMALIZATION = 33  # 1 (1 + log(len)) | 32 (rank / (rank + 1) em [0, 1)
 _DB_ERRORS = (asyncpg.PostgresError, asyncpg.InterfaceError, DBAPIError)
 _VALID_MODES = frozenset({"websearch", "any"})
 
-_SEARCH_WEBSEARCH = text(
+_SEARCH_WEBSEARCH_HEAD = (
     "WITH q AS NOT MATERIALIZED ("
     "  SELECT websearch_to_tsquery('portuguese', :query) AS exact_q,"
     "  CAST(replace(CAST(plainto_tsquery('portuguese', :query) AS text), ' & ', ' | ') AS tsquery)"
@@ -49,10 +50,10 @@ _SEARCH_WEBSEARCH = text(
     "JOIN documents AS d ON d.id = c.document_id "
     "CROSS JOIN q "
     "WHERE (setweight(d.title_tsv, 'A') || setweight(c.content_tsv, 'B')) @@ q.exact_q "
-    "ORDER BY score DESC, c.id LIMIT :limit"
 )
+_SEARCH_WEBSEARCH = text(f"{_SEARCH_WEBSEARCH_HEAD}ORDER BY score DESC, c.id LIMIT :limit")
 
-_SEARCH_ANY = text(
+_SEARCH_ANY_HEAD = (
     "WITH q AS NOT MATERIALIZED ("
     "  SELECT CAST(replace(CAST(plainto_tsquery('portuguese', :query) AS text), ' & ', ' | ') "
     "    AS tsquery) AS exact_q"
@@ -71,8 +72,8 @@ _SEARCH_ANY = text(
     "JOIN chunks AS c ON c.id = cand.id "
     "JOIN documents AS d ON d.id = c.document_id "
     "CROSS JOIN q "
-    "ORDER BY score DESC, c.id LIMIT :limit"
 )
+_SEARCH_ANY = text(f"{_SEARCH_ANY_HEAD}ORDER BY score DESC, c.id LIMIT :limit")
 
 
 def _describe(exc: Exception) -> str:
@@ -122,6 +123,8 @@ class PgFullTextSearch(BaseTextSearch):
         collection_name: str,
         query: str,
         limit: int = 10,
+        *,
+        filters: SearchFilters | None = None,
     ) -> list[SearchResult]:
         if (
             not isinstance(collection_name, str)
@@ -138,13 +141,25 @@ class PgFullTextSearch(BaseTextSearch):
         if not clean:
             return []
 
-        stmt = _SEARCH_WEBSEARCH if self.match_mode == "websearch" else _SEARCH_ANY
+        where_sql, filter_params = build_where(filters)
+        order = "ORDER BY score DESC, c.id LIMIT :limit"
+        if self.match_mode == "websearch":
+            stmt = (
+                text(f"{_SEARCH_WEBSEARCH_HEAD}AND {where_sql} {order}")
+                if where_sql
+                else _SEARCH_WEBSEARCH
+            )
+        else:
+            stmt = (
+                text(f"{_SEARCH_ANY_HEAD}WHERE {where_sql} {order}") if where_sql else _SEARCH_ANY
+            )
         params = {
             "collection": collection_name,
             "query": clean,
             "weights": self._weights,
             "norm": self.normalization,
             "limit": limit,
+            **filter_params,
         }
 
         async def run(session: AsyncSession) -> list[SearchResult]:
