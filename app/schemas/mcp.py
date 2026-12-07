@@ -101,3 +101,29 @@ class EvalRunOutput(BaseModel):
     overall_score: float = Field(..., ge=0.0, le=1.0)
     passed_all: bool
     evaluation_id: str
+
+
+class RouteQueryInput(BaseModel):
+    """Parâmetros de entrada da MCP Tool `route_query`."""
+
+    query: str = Field(..., min_length=1, description="Consulta do usuário a ser roteada")
+    rag_threshold: float | None = Field(
+        None, ge=0.0, le=1.0, description="Limiar opcional para exigir busca RAG"
+    )
+    domain_keywords: list[str] | None = Field(
+        None, description="Palavras-chave extras de domínio aplicadas ao roteamento"
+    )
+
+
+class RouteQueryOutput(BaseModel):
+    """Retorno estruturado da MCP Tool `route_query`."""
+
+    query: str
+    route: str
+    needs_rag: bool
+    intent: str
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    rag_score: float = Field(..., ge=0.0, le=1.0)
+    reason: str
+    matched_signals: list[str] = Field(default_factory=list)
+    suggested_top_k: int | None = None

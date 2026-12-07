@@ -21,8 +21,11 @@ from app.schemas.mcp import (
     HybridSearchOutput,
     IndexDocumentInput,
     IndexDocumentOutput,
+    RouteQueryInput,
+    RouteQueryOutput,
 )
 from app.search.fallback import DEGRADED
+from app.search.router import RouterConfig, SemanticRouter
 from app.storage.interfaces import BaseVectorStore, InMemoryVectorStore
 from app.storage.pgvector import PgVectorStore
 
@@ -42,9 +45,15 @@ DELETE_DOCUMENT_DESCRIPTION = (
     "Exclui atomicamente um documento e todos os seus chunks e vetores associados."
 )
 
+ROUTE_QUERY_TOOL = "route_query"
+ROUTE_QUERY_DESCRIPTION = (
+    "Decide dinamicamente se uma consulta requer busca RAG na base ou resposta direta ao LLM."
+)
+
 SearchHandler = Callable[[HybridSearchInput], Awaitable[HybridSearchOutput]]
 IndexHandler = Callable[[IndexDocumentInput], Awaitable[IndexDocumentOutput]]
 DeleteHandler = Callable[[DeleteDocumentInput], Awaitable[DeleteDocumentOutput]]
+RouteHandler = Callable[[RouteQueryInput], Awaitable[RouteQueryOutput]]
 
 log = get_logger(__name__)
 
@@ -309,4 +318,77 @@ def register_delete_document(
         description=description,
         input_model=DeleteDocumentInput,
         handler=delete_document_handler(delete),
+    )
+
+
+def semantic_route_handler(router: SemanticRouter | None = None) -> RouteHandler:
+    """Handler da MCP tool `route_query` sobre o `SemanticRouter`."""
+    base = router if router is not None else SemanticRouter()
+
+    async def route(params: RouteQueryInput) -> RouteQueryOutput:
+        if params.rag_threshold is None and not params.domain_keywords:
+            active = base
+        else:
+            bcfg = base.config
+            cfg = RouterConfig(
+                rag_threshold=params.rag_threshold
+                if params.rag_threshold is not None
+                else bcfg.rag_threshold,
+                semantic_weight=bcfg.semantic_weight,
+                default_to_rag_on_ambiguous=bcfg.default_to_rag_on_ambiguous,
+                domain_keywords=(*bcfg.domain_keywords, *(params.domain_keywords or ())),
+            )
+            active = SemanticRouter(
+                cfg,
+                embedder=base._embedder,
+                rag_prototypes=base._rag_texts,
+                direct_prototypes=base._direct_texts,
+            )
+            active._proto_vecs = base._proto_vecs
+        decision = await active.route(params.query)
+        return RouteQueryOutput.model_validate(decision.model_dump())
+
+    return route
+
+
+def route_query_handler(route: RouteHandler) -> RouteHandler:
+    """Adapta `RouteHandler` ao `FastMCPServer` com `@timed` e mascaramento seguro."""
+
+    @timed("mcp.route_query")
+    async def handle(params: RouteQueryInput) -> RouteQueryOutput:
+        try:
+            return await route(params)
+        except BrainRouterError:
+            raise
+        except Exception as exc:
+            log.exception("mcp.route_query_error", error=type(exc).__name__)
+            raise BrainRouterError(
+                "erro interno ao rotear consulta",
+                code="internal_error",
+                http_status=500,
+            ) from None
+
+    return handle
+
+
+def register_route_query(
+    server: FastMCPServer,
+    route: RouteHandler | SemanticRouter | None = None,
+    *,
+    name: str = ROUTE_QUERY_TOOL,
+    description: str = ROUTE_QUERY_DESCRIPTION,
+) -> None:
+    """Registra a tool `route_query` no servidor `FastMCPServer`."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name da tool MCP não pode ser vazio")
+    target = (
+        semantic_route_handler(route)
+        if route is None or isinstance(route, SemanticRouter)
+        else route
+    )
+    server.register_tool(
+        name=name,
+        description=description,
+        input_model=RouteQueryInput,
+        handler=route_query_handler(target),
     )
