@@ -1,5 +1,12 @@
 """Módulo de avaliação e métricas de qualidade de RAG."""
 
+from app.evals.benchmark import (
+    BenchmarkReport,
+    LabeledCase,
+    MetricAccuracy,
+    build_benchmark,
+    run_benchmark,
+)
 from app.evals.context import (
     ChunkRelevanceVerdict,
     ContextEvalConfig,
@@ -43,6 +50,11 @@ from app.evals.reporter import (
 )
 
 __all__ = [
+    "run_benchmark",
+    "build_benchmark",
+    "MetricAccuracy",
+    "LabeledCase",
+    "BenchmarkReport",
     "AnswerRelevanceEvaluator",
     "BaseEvaluator",
     "ChatJudge",
