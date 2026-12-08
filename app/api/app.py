@@ -29,6 +29,7 @@ from app.api.middleware import (
     RateLimitMiddleware,
     RequestIdMiddleware,
 )
+from app.api.openapi import install_openapi
 from app.errors.exceptions import BrainRouterError
 from app.health import HEALTH_PATH, Dependency, HealthReport, report
 from app.log import get_logger
@@ -50,6 +51,14 @@ IndexHandler = Callable[[IndexDocumentInput], Awaitable[IndexDocumentOutput]]
 # 2 MiB: um documento de texto grande inteiro no `content` do /index, com folga para o JSON.
 DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024
 STREAM_PATH = "/api/v1/search/stream"
+# Swagger UI: "Try it out" já aberto, duração do pedido e filtro por tag.
+SWAGGER_UI_PARAMETERS = {
+    "tryItOutEnabled": True,
+    "displayRequestDuration": True,
+    "filter": True,
+    "docExpansion": "list",
+    "defaultModelsExpandDepth": 2,
+}
 _ORIGIN = re.compile(r"https?://[^/\s]+")  # esquema e host[:porta], como o header Origin
 
 
@@ -76,6 +85,7 @@ def create_app(
     rate_limit: RateLimit | None = None,
     tasks: TaskManager | None = None,
     health: Mapping[str, Dependency] | None = None,
+    docs: bool = True,
 ) -> FastAPI:
     """Monta a API. Sem argumentos, sobe com as rotas em 503 (útil para smoke test).
 
@@ -83,6 +93,8 @@ def create_app(
     `rate_limit`: desligado por padrão, porque atrás do gateway todo pedido vem do IP dele.
     `tasks`: as tarefas em segundo plano, canceladas e esperadas quando o servidor desliga.
     `health`: as dependências do `GET /healthz`; sem elas, 200 `ok` (o processo está de pé).
+    `docs`: Swagger UI em `/docs`, ReDoc em `/redoc` e o schema em `/openapi.json`
+    (`app.api.openapi`); `False` desliga os três.
     """
     if max_body_bytes < 1:
         raise ValueError(f"max_body_bytes deve ser >= 1, veio {max_body_bytes}")
@@ -98,6 +110,8 @@ def create_app(
         exception_handlers=EXCEPTION_HANDLERS,
         responses=ERROR_RESPONSES,
         lifespan=None if tasks is None else tasks.lifespan,
+        openapi_url="/openapi.json" if docs else None,
+        swagger_ui_parameters=SWAGGER_UI_PARAMETERS,
         # Span de cada pedido pela telemetria nativa do FastAPI: só liga com o provedor do OTel
         # (`app.tracing.configure_tracing`) e continua o `traceparent` W3C de quem chamou. Sem
         # os logs dela (com um provedor de logs do OTel, a exceção que escapasse do
@@ -186,4 +200,5 @@ def create_app(
             raise BackendUnavailableError("a indexação")
         return await index(body)
 
+    install_openapi(app)
     return app
