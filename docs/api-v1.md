@@ -39,6 +39,12 @@
 - Corpo limitado a **2 MiB** (`DEFAULT_MAX_BODY_BYTES`): acima, **413 `payload_too_large`**, pelo
   `Content-Length` antes de ler o corpo ou, em chunked, assim que passa do teto.
 - O OpenAPI gerado (`/docs`) declara o envelope abaixo como resposta `4XX`/`5XX` de toda rota.
+- Documentação interativa (`app/api/openapi.py`): Swagger UI em `/docs` ("Try it out" aberto),
+  ReDoc em `/redoc` e o schema em `/openapi.json`. Além dos modelos, o schema traz tags,
+  exemplos de pedido válidos, o header `X-Request-Id` (pedido e toda resposta), o
+  `X-Search-Degraded`, os erros 413/422/429/503 com exemplo do envelope, o `Retry-After` do 429 e
+  os eventos do stream (`SearchStreamDone`). `create_app(docs=False)` desliga as três rotas. A UI
+  carrega os assets do Swagger/ReDoc do CDN padrão do FastAPI; o schema em si não depende dele.
 - `POST /api/v1/search/stream`: 422 e 503 saem **antes** do stream, como erro HTTP comum. Depois
   do 200, falha vira `event: error` (mesmo envelope) e o stream acaba sem `done`. Os `result` vêm
   ordenados por `rank`. Sem evento por 15 s, sai o comentário `: ping` (o cliente ignora linha que

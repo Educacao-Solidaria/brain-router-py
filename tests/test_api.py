@@ -130,9 +130,12 @@ async def test_invalid_search_is_422_validation_error(body: dict[str, Any], fiel
 
 
 def test_openapi_documents_the_envelope_instead_of_the_fastapi_422() -> None:
-    responses = create_app().openapi()["paths"][SEARCH]["post"]["responses"]
-    refs = {responses[k]["content"]["application/json"]["schema"]["$ref"] for k in ("4XX", "5XX")}
-    assert "422" not in responses and refs == {"#/components/schemas/ErrorBody"}
+    schema = create_app().openapi()
+    responses = schema["paths"][SEARCH]["post"]["responses"]
+    keys = ("4XX", "5XX", "422")
+    refs = {responses[k]["content"]["application/json"]["schema"]["$ref"] for k in keys}
+    assert refs == {"#/components/schemas/ErrorBody"}
+    assert "HTTPValidationError" not in schema["components"]["schemas"]
 
 
 async def test_validation_message_lists_at_most_five_errors() -> None:
