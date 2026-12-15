@@ -6,6 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app import __version__
 from app.errors.exceptions import BrainRouterError
 from app.log import get_logger
 
@@ -60,7 +61,7 @@ class FastMCPServer:
     def __init__(
         self,
         name: str = "brain-router-mcp",
-        version: str = "0.1.0",
+        version: str = __version__,
         description: str = "Servidor MCP do motor de RAG e roteamento de contexto",
     ) -> None:
         self.name = name
