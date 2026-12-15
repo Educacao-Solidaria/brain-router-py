@@ -36,7 +36,7 @@ jobs:
         run: |
           docker run -d --name pg -p 5432:5432 \
             -e POSTGRES_USER=brain -e POSTGRES_PASSWORD=brain-ci -e POSTGRES_DB=brain_router_test \
-            pgvector/pgvector:pg17 -c shared_buffers=2GB
+            pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd -c shared_buffers=2GB
           # -h 127.0.0.1: o servidor provisório do initdb só escuta no socket unix.
           for _ in $(seq 1 30); do
             docker exec pg pg_isready -h 127.0.0.1 -U brain -d brain_router_test && exit 0

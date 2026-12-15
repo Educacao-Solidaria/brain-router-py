@@ -112,6 +112,8 @@ Contrato, códigos de erro e teto de corpo em [`docs/api-v1.md`](docs/api-v1.md)
 indexação entram por `create_app(search=..., index=...)`; sem elas, as rotas dão 503
 `backend_unavailable`: `uv run uvicorn --factory app.api:create_app --port 8000`. Traces
 (OpenTelemetry, correlacionados com o gateway): [`docs/observability.md`](docs/observability.md).
+Passo a passo para indexar dados novos (HTTP, MCP e `ingest`), chunking, tenant e erros:
+[`docs/ingestion-guide.md`](docs/ingestion-guide.md).
 
 ### Imagem Docker
 
