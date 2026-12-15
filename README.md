@@ -2,6 +2,9 @@
 
 > RAG híbrido dual (código e documentação) com pgvector, tsvector e Reciprocal Rank Fusion (RRF), integrado ao OpenRouter via servidor MCP nativo em Python.
 
+**Versão estável: v1.0.0** — notas em [`docs/release-v1.0.0.md`](docs/release-v1.0.0.md),
+histórico em [`CHANGELOG.md`](CHANGELOG.md).
+
 ## Visão Geral
 
 O **Brain Router Python** é o núcleo de inteligência e recuperação de contexto do ecossistema, derivado da arquitetura provada no Kimi-Hybrid. Ele unifica busca vetorial densa com busca lexical de texto completo para responder com precisão sobre regras de negócio e bases de código.

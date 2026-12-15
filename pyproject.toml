@@ -1,6 +1,6 @@
 [project]
 name = "brain-router-py"
-version = "0.1.0"
+version = "1.0.0"
 description = "Hybrid RAG knowledge router & evaluation engine"
 readme = "README.md"
 requires-python = ">=3.12"
