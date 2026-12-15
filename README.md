@@ -113,7 +113,8 @@ indexação entram por `create_app(search=..., index=...)`; sem elas, as rotas d
 `backend_unavailable`: `uv run uvicorn --factory app.api:create_app --port 8000`. Traces
 (OpenTelemetry, correlacionados com o gateway): [`docs/observability.md`](docs/observability.md).
 Passo a passo para indexar dados novos (HTTP, MCP e `ingest`), chunking, tenant e erros:
-[`docs/ingestion-guide.md`](docs/ingestion-guide.md).
+[`docs/ingestion-guide.md`](docs/ingestion-guide.md). Calibração de `alpha`, `k` do RRF, cortes
+por score e `ef_search`: [`docs/tuning-guide.md`](docs/tuning-guide.md).
 
 ### Imagem Docker
 
